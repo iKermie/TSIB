@@ -1,0 +1,30 @@
+.wg-banner { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); align-items: center; gap: 18px 28px; min-width: 0; padding: 18px 22px; overflow: hidden; border: 1px solid #5a4b22; border-left: 4px solid var(--gold); background: radial-gradient(520px 200px at 0 0, rgba(255, 215, 60, .16), transparent 70%), radial-gradient(480px 200px at 100% 100%, rgba(255, 70, 85, .12), transparent 70%), #121217; }
+.wg-main { container-type: inline-size; min-width: 0; }
+.wg-label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font: 700 16px/1.2 var(--condensed); letter-spacing: .14em; color: var(--gold); text-transform: uppercase; }
+.wg-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); animation: wg-pulse 2s ease-in-out infinite; }
+.wg-sub { font-weight: 600; font-size: 12px; letter-spacing: .08em; color: var(--muted); }
+.wg-total { position: relative; display: flex; align-items: baseline; gap: .22em; min-width: 0; margin-top: 6px; font: 700 min(64px, calc(100cqw / (var(--wg-len) * .62 + 1.6))) / 1 var(--display); color: var(--cream); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wg-num { color: #fff4cf; text-shadow: 0 0 22px rgba(255, 215, 60, .35); }
+.wg-total small { font-size: .42em; color: var(--gold); letter-spacing: .06em; }
+.wg-wait { padding: 12px 0; font: 600 20px var(--condensed); color: var(--muted); }
+.wg-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.wg-side { display: grid; gap: 10px; min-width: 0; }
+.wg-bar { display: flex; gap: 2px; height: 6px; overflow: hidden; background: #23232c; }
+.wg-bar i { flex: 0 0 0; min-width: 2px; }
+.wg-list { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.wg-list li { display: grid; gap: 3px; min-width: 0; padding: 7px 8px; border-top: 2px solid var(--wg); background: rgba(255, 255, 255, .035); }
+.wg-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 12px/1.1 var(--condensed); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.wg-list b { min-width: 0; overflow-wrap: anywhere; font: 600 clamp(14px, 1.4vw, 18px)/1.1 var(--display); color: var(--cream); font-variant-numeric: tabular-nums; }
+@keyframes wg-pulse { 50% { opacity: .35; } }
+@media (max-width: 960px) { .wg-banner { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) {
+  .wg-banner { gap: 12px; padding: 14px 12px; }
+  .wg-label { font-size: 14px; }
+  .wg-sub { flex-basis: 100%; font-size: 11px; }
+  .wg-total { font-size: min(50px, calc(100cqw / (var(--wg-len) * .62 + 1.6))); }
+  .wg-list { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .wg-list li { grid-column: span 2; padding: 6px 7px; }
+  .wg-list li:nth-child(n+4) { grid-column: span 3; }
+  .wg-list b { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .wg-dot { animation: none; } }

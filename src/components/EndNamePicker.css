@@ -1,0 +1,27 @@
+.end-picker { display:grid; gap:10px; min-width:0; width:100%; box-sizing:border-box; padding:12px; border:1px solid rgba(34,211,238,.4); background:#10121a; text-align:left; color:var(--cream); }
+.end-picker h3 { margin:0; font:700 18px/1.2 var(--display); letter-spacing:.03em; text-transform:uppercase; color:var(--cream); }
+.end-picker-pills { display:flex; flex-wrap:wrap; gap:6px; }
+.end-picker .end-picker-pills button { border:1px solid var(--line); background:#12141c; color:var(--cream); border-radius:999px; padding:7px 11px; min-height:36px; font:600 14px var(--condensed); cursor:pointer; touch-action:manipulation; }
+.end-picker .end-picker-pills button.active { border-color:#22d3ee; color:#a5f3fc; background:rgba(34,211,238,.12); }
+.end-picker .end-picker-post { justify-self:start; border:1px solid #ff4655; background:#ff4655; color:#fff; padding:8px 14px; min-height:40px; font:600 15px var(--condensed); text-transform:uppercase; cursor:pointer; max-width:100%; }
+.end-picker button:disabled { opacity:.55; cursor:default; }
+.end-picker button:focus-visible { outline:2px solid #22d3ee; outline-offset:2px; }
+.end-picker .end-picker-message { margin:0; color:#a5f3fc; font-size:13px; overflow-wrap:anywhere; }
+.arcade-board { min-width:0; border:1px solid var(--line); background:linear-gradient(160deg,rgba(34,211,238,.06),rgba(12,13,19,.98) 45%); padding:14px; box-sizing:border-box; }
+.arcade-board-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; }
+.arcade-board h3 { margin:0; font:700 21px/1.15 var(--display); color:var(--cream); }
+.arcade-board-head button { border:1px solid var(--line); background:#12141c; color:var(--cream); padding:6px 10px; min-height:34px; cursor:pointer; }
+.arcade-board table { width:100%; table-layout:fixed; border-collapse:collapse; font-size:13px; color:var(--cream); }
+.arcade-board th, .arcade-board td { padding:8px 4px; text-align:center; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.arcade-board th { color:var(--muted); font:600 13px var(--condensed); text-transform:uppercase; background:transparent; }
+.arcade-board th:nth-child(2), .arcade-board td:nth-child(2) { text-align:left; }
+.arcade-board th:first-child { width:30px; }
+.arcade-board .arcade-score { color:#22d3ee; font-weight:700; }
+.arcade-board p { color:var(--muted); font-size:13px; margin:6px 0 0; }
+.arcade-shared { display:grid; gap:12px; min-width:0; }
+.vs-win-card .arcade-shared { margin:12px 0; }
+.vs-win-overlay:has(.arcade-shared) { overflow-y:auto; }
+.vs-win-card:has(.arcade-shared) { max-height:100%; overflow-y:auto; }
+
+.arcade-board table { min-width: 0; width: 100%; }
+.arcade-shared { grid-template-columns: minmax(0, 1fr); }

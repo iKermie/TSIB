@@ -1,0 +1,42 @@
+# THE STACK — Kermie's backup repo. Strict ignore list.
+# deps / build output (rebuilt via npm run build)
+node_modules/
+dist/
+.vite/
+*.local
+
+# env + vercel + secrets — NEVER commit
+.env
+.env.*
+*.env
+.vercel/
+*secret*
+*Secret*
+*SECRET*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+.npmrc
+.git-credentials
+
+# temp / test artifacts / logs
+*.log
+tmp/
+temp/
+*.tmp
+*.bak
+*.orig
+*.swp
+screenshots/
+test-results/
+playwright-report/
+coverage/
+.cache/
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

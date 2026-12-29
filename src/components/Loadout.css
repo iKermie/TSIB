@@ -1,0 +1,755 @@
+.lo-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.lo-top-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lo-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(16, 22, 32, 0.75);
+  color: #e2eaf4;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.lo-back-btn:hover {
+  border-color: rgba(255, 70, 85, 0.65);
+  background: rgba(255, 70, 85, 0.12);
+  color: #fff;
+}
+
+.lo-roster-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.lo-roster-pill {
+  padding: 5px 11px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(14, 22, 34, 0.72);
+  color: rgba(226, 236, 246, 0.78);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.lo-roster-pill:hover {
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #fff;
+}
+
+.lo-roster-pill.is-active {
+  border-color: #f0c056;
+  background: rgba(240, 192, 86, 0.14);
+  color: #ffd97d;
+}
+
+/* Valorant Collection Tactical Backdrop */
+.lo-canvas {
+  position: relative;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid rgba(132, 186, 230, 0.22);
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 8%, rgba(44, 114, 168, 0.34), transparent 70%),
+    radial-gradient(ellipse 65% 50% at 85% 85%, rgba(28, 76, 118, 0.24), transparent 70%),
+    linear-gradient(160deg, #0b1c2c 0%, #10283d 42%, #0a1826 78%, #071019 100%);
+  padding: 22px 22px 28px;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  min-width: 0;
+}
+
+.lo-canvas::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(45deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+  background-size: 96px 96px;
+  opacity: 0.7;
+}
+
+.lo-header {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 18px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.lo-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.lo-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(154, 206, 245, 0.85);
+}
+
+.lo-title {
+  margin: 0;
+  font-size: clamp(22px, 3vw, 30px);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #f4f8fc;
+  line-height: 1.05;
+}
+
+.lo-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.lo-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 4px;
+  background: rgba(8, 18, 28, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #dce8f5;
+}
+
+.lo-stat-pill strong {
+  color: #fff;
+}
+
+.lo-stat-pill.is-value strong {
+  color: #ffd97d;
+}
+
+.lo-auth-btn {
+  padding: 7px 14px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 70, 85, 0.55);
+  background: rgba(255, 70, 85, 0.16);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.lo-auth-btn:hover {
+  background: rgba(255, 70, 85, 0.28);
+  border-color: rgba(255, 70, 85, 0.9);
+}
+
+.lo-auth-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 4px;
+  background: rgba(46, 204, 113, 0.14);
+  border: 1px solid rgba(46, 204, 113, 0.45);
+  color: #9bf0be;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.lo-banner-err {
+  position: relative;
+  z-index: 1;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  background: rgba(235, 75, 75, 0.18);
+  border: 1px solid rgba(235, 75, 75, 0.5);
+  color: #ffd4d4;
+  font-size: 13px;
+}
+
+/* Exact 4-Column Valorant Collection Grid */
+.lo-grid {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+.lo-col {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.lo-cat {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lo-cat-title {
+  margin: 0 0 2px;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #f0f5fa;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+.lo-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* Weapon Slot Card (Valorant Collection aesthetic) */
+.lo-slot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 118px;
+  padding: 10px 12px 9px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.065) 0%, rgba(12, 24, 38, 0.56) 100%);
+  color: #f2f7fc;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+.lo-slot::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--slot-rarity, transparent);
+  opacity: 0.9;
+}
+
+.lo-slot:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.42);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(16, 34, 52, 0.7) 100%);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
+}
+
+.lo-slot.is-equipped {
+  border-color: color-mix(in srgb, var(--slot-rarity, #ffffff) 48%, rgba(255, 255, 255, 0.2));
+  background:
+    radial-gradient(ellipse 68% 60% at 50% 44%, color-mix(in srgb, var(--slot-rarity, #6ea8fe) 18%, transparent), transparent 72%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(11, 22, 35, 0.68) 100%);
+}
+
+.lo-slot.is-equipped:hover {
+  border-color: var(--slot-rarity, #ffffff);
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--slot-rarity, #000) 26%, rgba(0, 0, 0, 0.45));
+}
+
+.lo-slot-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 16px;
+  z-index: 2;
+}
+
+.lo-owned-chip {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(226, 238, 250, 0.85);
+}
+
+.lo-owned-chip.has-skins {
+  background: rgba(100, 185, 255, 0.16);
+  border-color: rgba(100, 185, 255, 0.38);
+  color: #bce0ff;
+}
+
+.lo-st-tag {
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: linear-gradient(135deg, #ff7a18, #e64a19);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  box-shadow: 0 1px 6px rgba(255, 100, 24, 0.45);
+}
+
+.lo-art-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 58px;
+  margin: 2px 0 4px;
+  z-index: 1;
+}
+
+.lo-art-img {
+  max-width: 92%;
+  max-height: 56px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.55));
+  transition: transform 160ms ease, opacity 160ms ease;
+}
+
+.lo-slot:hover .lo-art-img {
+  transform: scale(1.04);
+}
+
+.lo-slot.is-default .lo-art-img {
+  opacity: 0.46;
+  filter: saturate(0.25) brightness(0.95) drop-shadow(0 4px 8px rgba(0, 0, 0, 0.45));
+}
+
+.lo-slot.is-default:hover .lo-art-img {
+  opacity: 0.72;
+}
+
+/* Centered Valorant Diamond Pips */
+.lo-pips {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin: 2px 0 4px;
+  z-index: 2;
+}
+
+.lo-pip {
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  background: transparent;
+}
+
+.lo-pip.is-filled {
+  background: #f5f9ff;
+  border-color: #f5f9ff;
+  box-shadow: 0 0 5px rgba(255, 255, 255, 0.45);
+}
+
+.lo-slot.is-default .lo-pip {
+  border-color: rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.28);
+  box-shadow: none;
+}
+
+.lo-slot-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  z-index: 2;
+}
+
+.lo-weapon-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(226, 236, 246, 0.78);
+  flex-shrink: 0;
+}
+
+.lo-skin-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: #eef5fc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lo-skin-name.is-muted {
+  color: rgba(190, 208, 224, 0.45);
+  font-weight: 500;
+}
+
+.lo-rarity-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--slot-rarity, #8c95a6);
+  flex-shrink: 0;
+  box-shadow: 0 0 6px var(--slot-rarity, transparent);
+}
+
+/* Skin Picker / Preview Modal */
+.lo-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(4, 10, 18, 0.78);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.lo-modal {
+  width: min(760px, 100%);
+  max-height: min(86vh, 780px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid rgba(132, 186, 230, 0.28);
+  background: linear-gradient(165deg, #0e2032 0%, #0a1623 100%);
+  color: #f0f6fc;
+  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+.lo-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.lo-modal-head h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.lo-modal-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e6eff8;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lo-modal-close:hover {
+  border-color: rgba(255, 70, 85, 0.7);
+  background: rgba(255, 70, 85, 0.2);
+}
+
+.lo-modal-body {
+  padding: 18px 20px 22px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.lo-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  padding: 16px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--hero-rarity, #ffffff) 40%, rgba(255, 255, 255, 0.12));
+  background:
+    radial-gradient(ellipse 65% 70% at 30% 50%, color-mix(in srgb, var(--hero-rarity, #6ea8fe) 20%, transparent), transparent 72%),
+    rgba(6, 14, 24, 0.65);
+}
+
+.lo-hero-art {
+  flex: 1 1 240px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 110px;
+}
+
+.lo-hero-art img {
+  max-width: 100%;
+  max-height: 112px;
+  object-fit: contain;
+  filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.6));
+}
+
+.lo-hero-meta {
+  flex: 1 1 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lo-hero-tag {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(164, 212, 250, 0.85);
+}
+
+.lo-hero-name {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  color: #fff;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.lo-hero-sub {
+  font-size: 13px;
+  color: rgba(214, 228, 242, 0.8);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.lo-hero-val {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffd97d;
+}
+
+.lo-hero-actions {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lo-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.lo-picker-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(226, 238, 250, 0.88);
+}
+
+.lo-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 10px;
+}
+
+.lo-pick-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(12, 24, 38, 0.72);
+  color: #eef5fc;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, transform 140ms ease, background 140ms ease;
+}
+
+.lo-pick-card:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--pick-rarity, rgba(255, 255, 255, 0.45));
+  background: rgba(18, 36, 56, 0.88);
+}
+
+.lo-pick-card.is-equipped {
+  border-color: #2ecc71;
+  box-shadow: 0 0 0 1px rgba(46, 204, 113, 0.35);
+}
+
+.lo-pick-card:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.lo-pick-art {
+  height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lo-pick-art img {
+  max-width: 94%;
+  max-height: 52px;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.5));
+}
+
+.lo-pick-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lo-pick-sub {
+  font-size: 11px;
+  color: rgba(202, 218, 234, 0.74);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.lo-pick-badge {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(46, 204, 113, 0.22);
+  border: 1px solid rgba(46, 204, 113, 0.6);
+  color: #9bf0be;
+}
+
+.lo-pick-badge.is-listed {
+  background: rgba(240, 192, 86, 0.18);
+  border-color: rgba(240, 192, 86, 0.55);
+  color: #ffd97d;
+}
+
+.lo-empty-box {
+  padding: 18px;
+  border-radius: 6px;
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  background: rgba(8, 18, 28, 0.45);
+  text-align: center;
+  color: rgba(206, 222, 238, 0.76);
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Tablet: 2 columns */
+@media (max-width: 1023px) {
+  .lo-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+
+/* Mobile (390px): 1 column, zero horizontal overflow */
+@media (max-width: 639px) {
+  .lo-canvas {
+    padding: 14px 12px 20px;
+    border-radius: 8px;
+  }
+  .lo-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  .lo-cat-title {
+    font-size: 16px;
+  }
+  .lo-slot {
+    min-height: 108px;
+    padding: 9px 10px 8px;
+  }
+  .lo-picker-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lo-modal-head {
+    padding: 13px 14px;
+  }
+  .lo-modal-body {
+    padding: 14px;
+  }
+}
