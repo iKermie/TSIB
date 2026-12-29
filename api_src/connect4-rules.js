@@ -51,4 +51,20 @@ function replay(moves, color, resigned = false) {
   return { board, result, line, winner, turn: moves.length % 2 }
 }
 
-module.exports = { replay, linesThrough }
+// Leaderboard ranking by Win % (wins over W+L+D, rounded to the whole percent shown).
+// Ties go to more wins, then fewer games. Players with no games are left off.
+function gamesOf(e) {
+  return (Number(e.wins) || 0) + (Number(e.losses) || 0) + (Number(e.draws) || 0)
+}
+function winPct(e) {
+  const n = gamesOf(e)
+  return n > 0 ? Math.round(((Number(e.wins) || 0) * 100) / n) : 0
+}
+function rankBoard(entries) {
+  return entries
+    .filter((e) => e && gamesOf(e) > 0)
+    .map((e) => ({ ...e, winPct: winPct(e) }))
+    .sort((a, b) => b.winPct - a.winPct || b.wins - a.wins || gamesOf(a) - gamesOf(b) || String(a.player).localeCompare(String(b.player)))
+}
+
+module.exports = { replay, linesThrough, gamesOf, winPct, rankBoard }

@@ -3,6 +3,9 @@ import { createPortal } from 'react-dom'
 import { BANK_ROSTER, fetchSession, getRememberChoice, SIGNED_OUT_EVENT } from '../stackmarketBank'
 import { FishingProShop, GearBadge, hasGear, loadGear, startGearedCast, type Boosted, type Gear } from './FishingProShop'
 import { RememberBrowser, SessionActions } from './RememberBrowser'
+import { SunkenCaseCard, drawSunkenCase, sunkenOf } from './SunkenCase'
+import { SunkenCasePreviewTest, forcedCaseArmed, takeForcedCase } from './SunkenCasePreviewTest'
+import type { CaseDef } from '../lib/cases'
 import './StackFishingCatch.css'
 
 // Stack Fishing — original arcade fishing mini-game for Doof's profile.
@@ -128,7 +131,8 @@ interface CatchRecord {
   at: string
   soldPayout?: number
   posted?: boolean
-  special?: 'calhoun'
+  special?: 'calhoun' | 'sunken'
+  sunkenNote?: string
 }
 
 interface BoardEntry {
@@ -204,10 +208,10 @@ async function timedPost(url: string, body: unknown, ms: number) {
 }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-async function startCast(player: string): Promise<CastStart | null> {
+async function startCast(player: string, extra?: Record<string, unknown>): Promise<CastStart | null> {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const out = await timedPost('/api/fishing-leaderboard', { action: 'start_cast', player }, 6000)
+      const out = await timedPost('/api/fishing-leaderboard', { ...extra, action: 'start_cast', player }, 6000)
       const data = out.data as { ok?: boolean; castToken?: unknown; seed?: unknown } | null
       if (out.res.ok && data && data.ok === true && typeof data.castToken === 'string' && typeof data.seed === 'number') return { castToken: data.castToken, seed: data.seed }
       if (out.res.status !== 429 && out.res.status < 500) return null
@@ -611,7 +615,8 @@ export function StackFishing() {
     cast: Promise<CastStart | null>
     initialName: string
     checking?: boolean
-    resolution?: 'posted' | 'sold' | 'released'
+    sunken?: { box: CaseDef; castToken: string; player: string }
+    resolution?: 'posted' | 'sold' | 'released' | 'opened'
     resolutionNote?: string
   }[]>([])
   const catchIdRef = useRef(0)
@@ -779,8 +784,8 @@ export function StackFishing() {
     else setAutoNamed(true)
   }
 
-  const gearedCast = async (playerId: string, player: string): Promise<CastStart | null> => {
-    const r = await startGearedCast(playerId, player)
+  const gearedCast = async (playerId: string, player: string, extra?: Record<string, unknown>): Promise<CastStart | null> => {
+    const r = await startGearedCast(playerId, player, extra)
     const d = r.data
     if (r.status === 200 && d?.ok && typeof d.castToken === 'string' && typeof d.seed === 'number') {
       if (d.gear) applyGear(playerId, d.gear)
@@ -788,9 +793,9 @@ export function StackFishing() {
     }
     if (r.status === 401) {
       if (gearRef.current.playerId === playerId) { setBankSession(null); setBankBalance(null) }
-      return startCast(player)
+      return startCast(player, extra)
     }
-    if (r.status >= 400 && r.status < 500) return startCast(player)
+    if (r.status >= 400 && r.status < 500) return startCast(player, extra)
     return null
   }
 
@@ -799,6 +804,12 @@ export function StackFishing() {
   beginCastRef.current = () => {
     const player = nameRef.current || 'Guest'
     const shop = gearRef.current
+    if (__C4_PREVIEW_TEST__ && forcedCaseArmed()) {
+      const extra = takeForcedCase()
+      const promise = shop.playerId && hasGear(shop.gear) ? gearedCast(shop.playerId, player, extra) : startCast(player, extra)
+      activeCastRef.current = { player, promise }
+      return promise
+    }
     if (shop.playerId && (shop.loading || hasGear(shop.gear))) {
       const owner = shop.playerId
       const promise = (async () => {
@@ -822,8 +833,8 @@ export function StackFishing() {
     return promise
   }
 
-  const onCatchRef = useRef<(rec: CatchRecord) => void>(() => {})
-  onCatchRef.current = (rec) => {
+  const onCatchRef = useRef<(rec: CatchRecord, sunken?: { box: CaseDef; castToken: string }) => void>(() => {})
+  onCatchRef.current = (rec, sunken) => {
     const cast = activeCastRef.current
     activeCastRef.current = null
     const id = ++catchIdRef.current
@@ -838,7 +849,7 @@ export function StackFishing() {
     setSellPin('')
     const promise = cast ? cast.promise : Promise.resolve(null)
     const castPlayer = cast ? cast.player : ''
-    setPendingCatches([{ id, rec, cast: promise, initialName: nameRef.current, checking: true }])
+    setPendingCatches([{ id, rec, cast: promise, initialName: nameRef.current, checking: true, ...(sunken ? { sunken: { ...sunken, player: castPlayer } } : {}) }])
     const before = hudBeforeCatchRef.current
     void promise.then(async (started) => {
       if (!started) {
@@ -865,7 +876,7 @@ export function StackFishing() {
         writeJson(DEX_KEY, dex)
         return next
       })
-      setPendingCatches((prev) => prev.map((p) => (p.id === id ? { ...p, rec: makeSpecial(p.rec), checking: false } : p)))
+      setPendingCatches((prev) => prev.map((p) => (p.id === id ? { ...p, rec: makeSpecial(p.rec), sunken: undefined, checking: false } : p)))
       setCalhounPopup(true)
     })
   }
@@ -891,6 +902,21 @@ export function StackFishing() {
   }
   const recordCatchRef = useRef(recordCatch)
   recordCatchRef.current = recordCatch
+
+  // A Sunken Case goes in the log but never into the personal best or the species dex.
+  const recordSunkenRef = useRef<(box: CaseDef, castToken: string) => void>(() => {})
+  recordSunkenRef.current = (box, castToken) => {
+    hudBeforeCatchRef.current = { best: hudRef.current.best, dex: hudRef.current.dex }
+    const rec: CatchRecord = { fish: 'Sunken ' + box.name, rarity: 'Legendary', weight: 0, points: 0, clean: false, at: new Date().toISOString(), special: 'sunken' }
+    setHud((cur) => {
+      const log = [rec, ...cur.log].slice(0, 6)
+      const next = { ...cur, log, last: rec, newBest: false }
+      hudRef.current = next
+      writeJson(LOG_KEY, log)
+      return next
+    })
+    onCatchRef.current(rec, { box, castToken })
+  }
 
   // ---------- game loop ----------
   useEffect(() => {
@@ -986,6 +1012,7 @@ export function StackFishing() {
       castResolved: true,
       official: false,
       boosted: null as Boosted | null,
+      sunken: null as { box: CaseDef; castToken: string } | null,
     }
     stage.dataset.phase = 'ready'
     for (let i = 0; i < 5; i++) {
@@ -1033,12 +1060,17 @@ export function StackFishing() {
       g.castResolved = !g.castPromise
       g.official = false
       g.boosted = null
+      g.sunken = null
       if (g.castPromise) {
         const pending = g.castPromise
         void pending.then((started) => {
           if (g.castPromise !== pending || g.castResolved) return
           g.castResolved = true
-          if (started) { g.seed = started.seed; g.official = true; g.boosted = started.boosted ?? null }
+          if (started) {
+            g.seed = started.seed; g.official = true; g.boosted = started.boosted ?? null
+            const box = sunkenOf(started.castToken)
+            g.sunken = box ? { box, castToken: started.castToken } : null
+          }
         })
       }
       g.seed = randomSeed()
@@ -1150,7 +1182,7 @@ export function StackFishing() {
           }
           const served = g.boosted ? SPECIES.find((s) => s.id === g.boosted?.fishId) : undefined
           const roll = served && g.boosted ? { species: served, weight: g.boosted.weight } : rollCatch(g.seed)
-          g.fish = roll.species
+          g.fish = g.sunken ? SPECIES[0] : roll.species
           g.weight = roll.weight
           g.phase = 'bite'
           g.phaseT = 0
@@ -1164,7 +1196,7 @@ export function StackFishing() {
         g.bobberX = targetX + Math.sin(g.t * 30) * 2
         g.bobberY = targetY + 10 + Math.sin(g.t * 22) * 3
         if (Math.random() < dt * 12) burst(g.bobberX, g.bobberY, 1, '#dff4ff', 70)
-        if (g.phaseT > g.biteWindow) lose('Too slow — the fish got away with the bait.')
+        if (g.phaseT > g.biteWindow) lose(g.sunken ? 'Too slow — the Sunken Case slipped off the hook.' : 'Too slow — the fish got away with the bait.')
       }
       if (g.phase === 'reeling') {
         const tier = g.fish.tier
@@ -1206,11 +1238,17 @@ export function StackFishing() {
           needRelease = g.holding
           g.flash = 0.4
           setPhase('caught')
-          sound(tier >= 3 ? 'rare' : 'catch')
-          burst(g.bobberX, g.bobberY - 40, 30, RARITY_COLOR[g.fish.rarity], 220)
-          recordCatchRef.current(g.fish, g.weight, g.clean)
+          if (g.sunken) {
+            sound('rare')
+            burst(g.bobberX, g.bobberY - 40, 40, g.sunken.box.color, 220)
+            recordSunkenRef.current(g.sunken.box, g.sunken.castToken)
+          } else {
+            sound(tier >= 3 ? 'rare' : 'catch')
+            burst(g.bobberX, g.bobberY - 40, 30, RARITY_COLOR[g.fish.rarity], 220)
+            recordCatchRef.current(g.fish, g.weight, g.clean)
+          }
         } else if (g.progress <= 0) {
-          lose('The line snapped — ' + g.fish.name + ' escaped.')
+          lose(g.sunken ? 'The line snapped — the Sunken Case sank back down.' : 'The line snapped — ' + g.fish.name + ' escaped.')
         }
       }
       if (g.phase === 'caught' || g.phase === 'lost') g.resultT += dt
@@ -1394,13 +1432,15 @@ export function StackFishing() {
         ctx.stroke()
       }
       if (g.phase === 'reeling') {
-        drawFishShape(ctx, g.fish, g.bobberX + 10, g.bobberY + 34 + Math.sin(g.t * 6) * 4, 54 + g.fish.tier * 8, -1, g.t, 0.55)
+        if (g.sunken) drawSunkenCase(ctx, g.bobberX + 10, g.bobberY + 34 + Math.sin(g.t * 6) * 4, 48, g.sunken.box.color, g.t, 0.7)
+        else drawFishShape(ctx, g.fish, g.bobberX + 10, g.bobberY + 34 + Math.sin(g.t * 6) * 4, 54 + g.fish.tier * 8, -1, g.t, 0.55)
       }
       if (g.phase === 'caught') {
         const k = Math.min(1, g.resultT / 0.6)
         const fx = g.bobberX + (kx + 40 * u - g.bobberX) * k
         const fy = g.bobberY - 20 - Math.sin(k * Math.PI) * 160 - k * 60
-        drawFishShape(ctx, g.fish, fx, fy, 70 + g.fish.tier * 12, -1, g.t, 1)
+        if (g.sunken) drawSunkenCase(ctx, g.bobberX, g.bobberY - 30 - Math.sin(k * Math.PI) * 60, 72, g.sunken.box.color, g.t)
+        else drawFishShape(ctx, g.fish, fx, fy, 70 + g.fish.tier * 12, -1, g.t, 1)
       }
 
       // particles
@@ -1465,7 +1505,8 @@ export function StackFishing() {
         ctx.strokeRect(tx + 2, zy, trackW - 4, zh)
         // fish
         const fy = ty + trackH * (1 - g.fishPos)
-        drawFishShape(ctx, g.fish, tx + trackW / 2, fy, trackW * 0.8, 1, g.t, 1)
+        if (g.sunken) drawSunkenCase(ctx, tx + trackW / 2, fy, trackW * 0.7, g.sunken.box.color, g.t)
+        else drawFishShape(ctx, g.fish, tx + trackW / 2, fy, trackW * 0.8, 1, g.t, 1)
         // progress bar
         const pbX = tx + trackW + 14
         const pbW = 18
@@ -1631,7 +1672,7 @@ export function StackFishing() {
     pressRef.current(down)
   }
 
-  const finishCatch = (p: NonNullable<typeof pending>, resolution: 'posted' | 'sold' | 'released', note: string) => {
+  const finishCatch = (p: NonNullable<typeof pending>, resolution: 'posted' | 'sold' | 'released' | 'opened', note: string) => {
     setPendingCatches((prev) => prev.map((row) => (row.id === p.id ? { ...row, resolution, resolutionNote: note } : row)))
     setCardMode('choose')
     setPostError('')
@@ -1653,6 +1694,14 @@ export function StackFishing() {
 
   const renderCatchCard = (p: NonNullable<typeof pending>) => {
     const rec = p.rec
+    if (p.sunken) {
+      return (
+        <SunkenCaseCard key={p.id} cardRef={cardRef} box={p.sunken.box} castToken={p.sunken.castToken} castPlayer={p.sunken.player}
+          checking={Boolean(p.checking)} session={bankSession} resolved={Boolean(p.resolution)} onSession={onShopSession}
+          onDone={(kind, note) => { markLog(rec, { sunkenNote: kind === 'opened' ? 'Opened' : 'Released' }); finishCatch(p, kind, note) }}
+          castAgain={<HoldToCast onHold={holdCast} />} />
+      )
+    }
     const isCalhoun = rec.special === 'calhoun'
     const sellValue = isCalhoun ? CALHOUN_SELL_VALUE : fishSellValue(rec.weight)
     const isSelling = sellBusyId === p.id
@@ -1997,6 +2046,8 @@ export function StackFishing() {
       <FishingProShop session={bankSession} gear={gear} gearError={gearError} balance={bankBalance}
         onGear={applyGear} onReload={() => { setGearError(''); refreshGear(sessionId) }} onSession={onShopSession} />
 
+      {__C4_PREVIEW_TEST__ ? <SunkenCasePreviewTest /> : null}
+
       <div className="sf-layout">
         <div className={'sc-play' + (pending ? ' has-catch' : '')}>
           <div className="sf-stage" ref={stageRef} data-phase="ready" data-testid="fishing-stage">
@@ -2065,8 +2116,8 @@ export function StackFishing() {
                 {hud.log.map((c, i) => (
                   <li key={c.at + '-' + i}>
                     <b style={{ color: RARITY_COLOR[c.rarity] }}>{c.fish}</b>
-                    <span>{c.special === 'calhoun' ? '—' : c.weight.toFixed(1) + ' lb'}</span>
-                    <span>{c.soldPayout ? 'Sold · +' + c.soldPayout + ' SC' : c.posted ? 'Posted' : c.points + ' pts' + (c.clean ? ' · clean' : '')}</span>
+                    <span>{c.special === 'calhoun' || c.special === 'sunken' ? '—' : c.weight.toFixed(1) + ' lb'}</span>
+                    <span>{c.special === 'sunken' ? c.sunkenNote ?? 'Sunken Case' : c.soldPayout ? 'Sold · +' + c.soldPayout + ' SC' : c.posted ? 'Posted' : c.points + ' pts' + (c.clean ? ' · clean' : '')}</span>
                     <span className="muted">{shortDate(c.at)}</span>
                   </li>
                 ))}

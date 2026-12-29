@@ -1,0 +1,45 @@
+/* Sunken Case catch card */
+.sk-card { gap: 10px; }
+.sk-head { display: grid; gap: 5px; text-align: center; justify-items: center; }
+.sk-head .sc-kicker { color: #7fe3ff; }
+.sk-art {
+  position: relative; display: grid; place-items: center; min-width: 0; height: 132px; overflow: hidden;
+  border-radius: 12px; border: 1px solid color-mix(in srgb, var(--case) 40%, transparent);
+  background:
+    radial-gradient(60% 70% at 50% 55%, color-mix(in srgb, var(--case) 35%, transparent), transparent 70%),
+    linear-gradient(180deg, #0d2230, #08121b);
+}
+.sk-art .cs-case-art { margin-right: 70px; width: 150px; height: 108px; animation: sk-bob 2.6s ease-in-out infinite; }
+.sk-cover { position: absolute; right: 8px; bottom: 8px; width: 96px; border-radius: 8px; overflow: hidden; border: 1px solid rgba(255,255,255,0.12); background: rgba(8,8,12,0.8); }
+.sk-price { position: absolute; left: 8px; top: 8px; display: flex; gap: 6px; align-items: baseline; padding: 3px 8px; border-radius: 999px; background: rgba(8,8,12,0.8); font: 700 13px/1.2 var(--condensed); letter-spacing: 0.06em; }
+.sk-price s { color: var(--muted); }
+.sk-price b { color: var(--gold); }
+@keyframes sk-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@media (prefers-reduced-motion: reduce) { .sk-art .cs-case-art { animation: none; } }
+
+.sk-card .cs-reel { padding: 12px 0; border-radius: 10px; border: 1px solid #3b3b48; }
+.sk-card .cs-reel-item { flex: 0 0 112px; width: 112px; padding: 5px 5px 8px; }
+.sk-card .cs-reel-item strong { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sk-card .cs-reel-item > span { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sk-card .cs-reel-status { margin-top: 8px; }
+
+.sk-drop { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px; align-items: center; padding: 8px; border-radius: 10px;
+  border: 1px solid var(--rarity); background: linear-gradient(110deg, color-mix(in srgb, var(--rarity) 18%, #121219), #121219); animation: sc-in 0.3s ease-out both; }
+.sk-drop .cs-art { aspect-ratio: 1.5 / 1; border-radius: 8px; }
+.sk-drop-copy { display: grid; gap: 3px; min-width: 0; font-size: 13px; color: #cfc6bb; }
+.sk-drop-copy strong { font: 700 20px/1.05 var(--condensed); color: var(--cream); text-transform: uppercase; overflow-wrap: anywhere; }
+.sk-rarity { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--rarity); font: 700 12px/1.1 var(--condensed); letter-spacing: 0.1em; text-transform: uppercase; }
+.sk-saved a { color: var(--gold); font-weight: 600; white-space: nowrap; }
+.sk-release { min-height: 36px; margin-left: auto; }
+.sk-card .sc-form .sc-copy b { color: var(--cream); font-size: 15px; }
+
+@media (min-width: 761px) {
+  .sk-card { width: min(420px, 62%); }
+  .sk-card.is-opening { width: min(560px, calc(100% - 28px)); }
+  .sk-card.is-opening .sk-head h3 { font-size: 22px; }
+}
+@media (max-width: 420px) {
+  .sk-drop { grid-template-columns: 96px minmax(0, 1fr); }
+  .sk-cover { width: 78px; }
+  .sk-art .cs-case-art { margin-right: 56px; width: 130px; height: 96px; }
+}

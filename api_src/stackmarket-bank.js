@@ -11,6 +11,7 @@ const devices = require('./bank-sessions')
 const wagerTotals = require('./wager-totals')
 const arcadeRewards = require('./arcade-rewards')
 const fishingGear = require('./fishing-gear')
+const fishingCases = require('./fishing-cases')
 const { getVercelOidcToken } = require('@vercel/oidc')
 
 class StorageUnavailable extends Error {
@@ -1653,6 +1654,7 @@ function readFishCastToken(token) {
     if (!p || typeof p.player !== 'string' || !Number.isFinite(p.startedAt) || typeof p.nonce !== 'string' || !p.nonce) return null
     if (!Number.isInteger(p.seed) || p.seed < 0 || p.seed > 0xffffffff) return null
     if (p.gear !== undefined && !fishingGear.decode(p.gear)) return null
+    if (p.sunken !== undefined && !fishingCases.isCase(p.sunken)) return null
     return p
   } catch {
     return null
@@ -1685,6 +1687,23 @@ function pruneSoldFishCasts(list, now) {
     .slice(-500)
 }
 
+// ---- Sunken Cases. Free opens, so they never touch Total Wagered. ----
+// state.sunkenCases holds every opened drop for as long as its cast token is valid.
+function pruneSunkenCases(list, now) {
+  return (Array.isArray(list) ? list : [])
+    .filter((row) => row && typeof row.id === 'string' && Number.isFinite(row.at) && now - row.at <= FISH_CAST_MAX_AGE_MS)
+}
+// Fails closed: a drop can't be opened unless the fishing file confirms it wasn't released.
+async function readSunkenStatus(nonce) {
+  const r = await otherReadFresh('https://api.vercel.com/v1/drives/the-stack-flappy/fs', '/stack-fishing.json')
+  if (r.status === 404) return { released: false, calhoun: false }
+  let parsed
+  try { parsed = JSON.parse(r.text) } catch { throw new StorageUnavailable('Fishing file unreadable') }
+  const released = Array.isArray(parsed && parsed.releasedCases) && parsed.releasedCases.some((row) => row && row.id === nonce)
+  const calhoun = Boolean(parsed && parsed.calhoun && parsed.calhoun.nonce === nonce)
+  return { released, calhoun }
+}
+
 // One-time special catch: read its record from the fishing file (written by fishing-leaderboard).
 const CALHOUN_SELL_VALUE = 6900
 async function readCalhounRecord() {
@@ -1711,7 +1730,7 @@ async function isFishCastPostedOnBoard(nonce) {
 }
 
 // Only these actions are available to players (PIN or session token).
-const PLAYER_ACTIONS = new Set(['blackjack_open', 'blackjack_resume', 'blackjack_buyin', 'blackjack_topup', 'blackjack_cashout', 'blackjack_status', 'blackjack_deal', 'blackjack_hit', 'blackjack_stand', 'blackjack_double', 'blackjack_split', 'blackjack_insure', 'blackjack_decline_insurance', 'place_bet', 'crash_wager', 'crash_cashout', 'crash_status', 'roulette_spin', 'sell_fish', 'proshop_status', 'proshop_buy', 'proshop_equip', 'proshop_cast', 'claim', 'unlock', 'lock', 'sign_out', 'sign_out_everywhere', 'case_open', 'case_sell', 'case_keep', 'showcase_add', 'showcase_remove', 'showcase_move', 'list_skin', 'cancel_skin_listing', 'buy_skin_listing', 'propose_skin_trade', 'accept_skin_trade', 'decline_skin_trade', 'cancel_skin_trade', 'trade_up', 'battle_create', 'battle_cancel', 'battle_join', 'save_loadout'])
+const PLAYER_ACTIONS = new Set(['blackjack_open', 'blackjack_resume', 'blackjack_buyin', 'blackjack_topup', 'blackjack_cashout', 'blackjack_status', 'blackjack_deal', 'blackjack_hit', 'blackjack_stand', 'blackjack_double', 'blackjack_split', 'blackjack_insure', 'blackjack_decline_insurance', 'place_bet', 'crash_wager', 'crash_cashout', 'crash_status', 'roulette_spin', 'sell_fish', 'fish_case_open', 'proshop_status', 'proshop_buy', 'proshop_equip', 'proshop_cast', 'claim', 'unlock', 'lock', 'sign_out', 'sign_out_everywhere', 'case_open', 'case_sell', 'case_keep', 'showcase_add', 'showcase_remove', 'showcase_move', 'list_skin', 'cancel_skin_listing', 'buy_skin_listing', 'propose_skin_trade', 'accept_skin_trade', 'decline_skin_trade', 'cancel_skin_trade', 'trade_up', 'battle_create', 'battle_cancel', 'battle_join', 'save_loadout'])
 
 function validStake(value) {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_STAKE
@@ -1926,7 +1945,7 @@ function claimRecord(secrets, playerId) {
 // ---- Cases and profile Showcases ----
 // Inventory, balances and showcases commit together through the existing conditional bank write.
 const CASE_CATALOG = require('../src/data/casesCatalog.json')
-const CASE_ACTIONS = new Set(['case_open', 'case_sell', 'case_keep', 'showcase_add', 'showcase_remove', 'showcase_move', 'list_skin', 'cancel_skin_listing', 'buy_skin_listing', 'propose_skin_trade', 'accept_skin_trade', 'decline_skin_trade', 'cancel_skin_trade', 'trade_up', 'battle_create', 'battle_cancel', 'battle_join', 'save_loadout'])
+const CASE_ACTIONS = new Set(['fish_case_open', 'case_open', 'case_sell', 'case_keep', 'showcase_add', 'showcase_remove', 'showcase_move', 'list_skin', 'cancel_skin_listing', 'buy_skin_listing', 'propose_skin_trade', 'accept_skin_trade', 'decline_skin_trade', 'cancel_skin_trade', 'trade_up', 'battle_create', 'battle_cancel', 'battle_join', 'save_loadout'])
 
 
 function marketListings(state) {
@@ -2453,7 +2472,43 @@ async function handleCases(req, res, store, action, body, playerId, account) {
     }
   }
 
-  if (action === 'case_open') {
+  if (action === 'fish_case_open') {
+    if (process.env.VERCEL_ENV !== 'production' && !/^\/[a-z0-9-]+-preview\/[^/]+$/.test(DRIVE_FILE)) {
+      throw new StorageUnavailable('Sunken Case preview has no isolated bank')
+    }
+    const cast = readFishCastToken(body.castToken)
+    if (!cast || cast.sunken === undefined) return fail(400, 'This catch is not a Sunken Case')
+    const box = CASE_CATALOG.cases.find((x) => x.id === cast.sunken)
+    if (!box) return fail(400, 'Unknown case')
+    const now = Date.now()
+    const age = now - cast.startedAt
+    if (age > FISH_CAST_MAX_AGE_MS || age < -60 * 1000) return fail(400, 'This Sunken Case expired. Cast again.')
+    if (age < FISH_CAST_MIN_ELAPSED_MS) return fail(400, 'Sunken Case opened too quickly')
+    const opened = pruneSunkenCases(state.sunkenCases, now)
+    const prior = opened.find((row) => row.id === cast.nonce)
+    if (prior) {
+      if (prior.playerId !== playerId) return fail(409, 'This Sunken Case was already opened')
+      const item = c.inventory.find((x) => x.id === prior.itemId) || null
+      return send(res, 200, { ok: true, duplicate: true, item, caseId: box.id, balance: account.cash, cases: publicCases(state), ...publicExtras(state) })
+    }
+    if (c.inventory.length >= CASE_CATALOG.maxInventory) return fail(400, 'Inventory is full. Quicksell a skin in Cases, then open this one.')
+    if (!req.stackSunkenStatus) req.stackSunkenStatus = await readSunkenStatus(cast.nonce)
+    if (req.stackSunkenStatus.released) return fail(409, 'This Sunken Case was released')
+    if (req.stackSunkenStatus.calhoun) return fail(409, 'This catch is the Calhoun')
+    // Freeze the wager history first so this free open is never counted as a paid one.
+    if (!wagerTotals.stored(state)) {
+      const origin = wagerOrigins.get(state)
+      state.wagerTotals = wagerTotals.seed(origin ? JSON.parse(origin).state : state, CASE_CATALOG)
+    }
+    if (!req.stackCaseRoll) req.stackCaseRoll = rollCaseSkin(box)
+    const item = { ...makeItem(req.stackCaseRoll, box.id), pending: false }
+    c.inventory.unshift(item)
+    noteBigPull(state, playerId, item, 'case')
+    c.opened = (Number.isInteger(c.opened) ? c.opened : 0) + 1
+    opened.push({ id: cast.nonce, at: cast.startedAt, playerId, itemId: item.id })
+    state.sunkenCases = opened
+    result = { item, caseId: box.id }
+  } else if (action === 'case_open') {
     const box = CASE_CATALOG.cases.find((x) => x.id === body.caseId)
     if (!box) return fail(400, 'Unknown case')
     if (typeof body.requestId !== 'string' || !/^[a-f0-9]{32}$/.test(body.requestId)) return fail(400, 'Invalid opening request')
@@ -4628,6 +4683,7 @@ async function handleStackmarketBank(req, res) {
         const code = bucket ? fishingGear.consume(bucket) : fishingGear.encode(null, current.line)
         const cast = { player: castName, seed: crypto.randomBytes(4).readUInt32BE(0), startedAt: Date.now(), nonce: crypto.randomBytes(12).toString('hex') }
         if (code) cast.gear = code
+        fishingCases.stamp(cast, code ? fishingGear.decode(code) : null)
         if (bucket) {
           bucket.lastCast = { rid, cast }
           await saveStore(store)
@@ -4672,6 +4728,10 @@ async function handleStackmarketBank(req, res) {
       const isCalhoun = Boolean(calhoun && typeof calhoun.nonce === 'string' && calhoun.nonce && calhoun.nonce === cast.nonce)
       if (isCalhoun && calhoun.playerId !== playerId) {
         send(res, 403, { ok: false, error: 'Only the Stacker who caught the Calhoun can sell it' })
+        return
+      }
+      if (cast.sunken !== undefined && !isCalhoun) {
+        send(res, 409, { ok: false, error: 'A Sunken Case can’t be sold as a fish' })
         return
       }
       if (isCalhoun) {

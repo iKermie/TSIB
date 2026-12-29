@@ -12,6 +12,7 @@
 const crypto = require('node:crypto')
 const { getVercelOidcToken } = require('@vercel/oidc')
 const fishingGear = require('./fishing-gear')
+const fishingCases = require('./fishing-cases')
 
 const MAX_ENTRIES = 50
 const MAX_BODY_BYTES = 8 * 1024
@@ -168,7 +169,7 @@ function castSig(key, payload) {
   return b64url(crypto.createHmac('sha256', 'stack-fishing-cast-v1:' + key).update(payload).digest())
 }
 function issueCastToken(player, seed) {
-  const payload = b64url(JSON.stringify({ player, seed: seed >>> 0, startedAt: Date.now(), nonce: crypto.randomBytes(12).toString('hex') }))
+  const payload = b64url(JSON.stringify(fishingCases.stamp({ player, seed: seed >>> 0, startedAt: Date.now(), nonce: crypto.randomBytes(12).toString('hex') }, null)))
   return payload + '.' + castSig(signingKeys()[0], payload)
 }
 function readCastToken(token) {
@@ -183,6 +184,7 @@ function readCastToken(token) {
     if (!p || typeof p.player !== 'string' || !cleanName(p.player) || !Number.isFinite(p.startedAt) || typeof p.nonce !== 'string' || !p.nonce) return null
     if (!Number.isInteger(p.seed) || p.seed < 0 || p.seed > 0xffffffff) return null
     if (p.gear !== undefined && !fishingGear.decode(p.gear)) return null
+    if (p.sunken !== undefined && !fishingCases.isCase(p.sunken)) return null
     return p
   } catch {
     return null
@@ -622,6 +624,21 @@ module.exports = async function handler(req, res) {
       return
     }
 
+    // Letting a Sunken Case go. Works signed out; the bank refuses to open a released drop.
+    if (action === 'release_case') {
+      const cast = readCastToken(body.castToken)
+      if (!cast || cast.sunken === undefined) { send(res, 400, { ok: false, error: 'Invalid cast token' }); return }
+      const age = Date.now() - cast.startedAt
+      if (age > CAST_TOKEN_MAX_AGE_MS || age < -60 * 1000) { send(res, 200, { ok: true, released: true }); return }
+      const outcome = await updateDoc(async (loaded) => {
+        const list = pruneUsed(loaded.doc && loaded.doc.releasedCases, Date.now())
+        if (list.some((row) => row.id === cast.nonce)) return { status: 200, body: { ok: true, released: true } }
+        return { write: withDoc(loaded, { entries: loaded.entries, usedCasts: loaded.usedCasts, releasedCases: [...list, { id: cast.nonce, at: cast.startedAt }] }), status: 200, body: { ok: true, released: true } }
+      })
+      send(res, outcome.status, outcome.body)
+      return
+    }
+
     if (action === 'start_cast') {
       const seed = crypto.randomBytes(4).readUInt32BE(0)
       send(res, 200, { ok: true, player, seed, castToken: issueCastToken(player, seed) })
@@ -648,6 +665,10 @@ module.exports = async function handler(req, res) {
     }
     if (body.caught !== true) {
       send(res, 400, { ok: false, error: 'Only landed catches can be posted' })
+      return
+    }
+    if (cast.sunken !== undefined) {
+      send(res, 409, { ok: false, error: 'Sunken Cases stay off the leaderboard', final: true })
       return
     }
     const clean = body.clean === true

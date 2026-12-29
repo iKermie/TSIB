@@ -5392,6 +5392,90 @@ var require_fishing_gear = __commonJS({
   }
 });
 
+// api_src/fishing-cases.js
+var require_fishing_cases = __commonJS({
+  "api_src/fishing-cases.js"(exports2, module2) {
+    "use strict";
+    var BASE_CHANCE = 1 / 75;
+    var LURE_MULTIPLIERS = { glow: 1.5, golden: 2.5 };
+    var CASES = [
+      ["reaver", 100],
+      ["prime", 100],
+      ["rgx", 200],
+      ["magepunk", 100],
+      ["oni", 100],
+      ["glitchpop", 200],
+      ["ion", 100],
+      ["gaia", 100],
+      ["sovereign", 100],
+      ["singularity", 200],
+      ["araxys", 200],
+      ["prelude", 200],
+      ["kuronami", 200],
+      ["sentinels", 200],
+      ["neptune", 100],
+      ["mystbloom", 200],
+      ["neo-frontier", 200],
+      ["dark-gothic", 220],
+      ["dragon-mythic", 225],
+      ["tactical", 135],
+      ["scifi-cyber", 225],
+      ["arcade-toy", 200],
+      ["anime-spirit", 225],
+      ["champions", 500],
+      ["luxury-celestial", 100],
+      ["ocean-abyss", 135],
+      ["street-neon", 225],
+      ["arcane-magic", 200],
+      ["winter-festival", 75],
+      ["forged-melee", 75]
+    ];
+    var POOL = CASES.map(([id, price]) => ({ id, price, weight: Math.round(1e6 / price) }));
+    var TOTAL = POOL.reduce((s, c) => s + c.weight, 0);
+    var IDS = new Set(POOL.map((c) => c.id));
+    function rng(seed) {
+      let a = seed >>> 0;
+      return function nextRand() {
+        a = a + 1831565813 >>> 0;
+        let t = Math.imul(a ^ a >>> 15, 1 | a);
+        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+        return ((t ^ t >>> 14) >>> 0) / 4294967296;
+      };
+    }
+    function chanceFor(gear) {
+      const lure = gear && gear.lure;
+      const mul = typeof lure === "string" && Object.prototype.hasOwnProperty.call(LURE_MULTIPLIERS, lure) ? LURE_MULTIPLIERS[lure] : 1;
+      return BASE_CHANCE * mul;
+    }
+    function pickCase(u) {
+      let roll = u * TOTAL;
+      for (const c of POOL) {
+        if (roll < c.weight) return c.id;
+        roll -= c.weight;
+      }
+      return POOL[POOL.length - 1].id;
+    }
+    function draws(seed) {
+      const rand = rng(seed);
+      rand();
+      rand();
+      rand();
+      return [rand(), rand()];
+    }
+    function rollDrop(seed, gear) {
+      const [drop, which] = draws(seed);
+      return drop < chanceFor(gear) ? pickCase(which) : null;
+    }
+    var isCase = (id) => typeof id === "string" && IDS.has(id);
+    function stamp(cast, gear) {
+      const id = rollDrop(cast.seed, gear);
+      if (id) cast.sunken = id;
+      return cast;
+    }
+    module2.exports = { BASE_CHANCE, LURE_MULTIPLIERS, POOL, TOTAL, chanceFor, pickCase, draws, rollDrop, isCase, stamp };
+  }
+});
+
 // api_src/bank-sessions.js
 var require_bank_sessions = __commonJS({
   "api_src/bank-sessions.js"(exports2, module2) {
@@ -5474,6 +5558,7 @@ var require_bank_sessions = __commonJS({
 var crypto2 = require("node:crypto");
 var { getVercelOidcToken: getVercelOidcToken2 } = require_dist2();
 var fishingGear = require_fishing_gear();
+var fishingCases = require_fishing_cases();
 var MAX_ENTRIES = 50;
 var MAX_BODY_BYTES = 8 * 1024;
 var CAST_TOKEN_MAX_AGE_MS = 20 * 60 * 1e3;
@@ -5606,7 +5691,7 @@ function castSig(key, payload) {
   return b64url(crypto2.createHmac("sha256", "stack-fishing-cast-v1:" + key).update(payload).digest());
 }
 function issueCastToken(player, seed) {
-  const payload = b64url(JSON.stringify({ player, seed: seed >>> 0, startedAt: Date.now(), nonce: crypto2.randomBytes(12).toString("hex") }));
+  const payload = b64url(JSON.stringify(fishingCases.stamp({ player, seed: seed >>> 0, startedAt: Date.now(), nonce: crypto2.randomBytes(12).toString("hex") }, null)));
   return payload + "." + castSig(signingKeys()[0], payload);
 }
 function readCastToken(token) {
@@ -5621,6 +5706,7 @@ function readCastToken(token) {
     if (!p || typeof p.player !== "string" || !cleanName(p.player) || !Number.isFinite(p.startedAt) || typeof p.nonce !== "string" || !p.nonce) return null;
     if (!Number.isInteger(p.seed) || p.seed < 0 || p.seed > 4294967295) return null;
     if (p.gear !== void 0 && !fishingGear.decode(p.gear)) return null;
+    if (p.sunken !== void 0 && !fishingCases.isCase(p.sunken)) return null;
     return p;
   } catch {
     return null;
@@ -6016,6 +6102,25 @@ module.exports = async function handler(req, res) {
       send(res, outcome.status, outcome.body);
       return;
     }
+    if (action === "release_case") {
+      const cast2 = readCastToken(body.castToken);
+      if (!cast2 || cast2.sunken === void 0) {
+        send(res, 400, { ok: false, error: "Invalid cast token" });
+        return;
+      }
+      const age2 = Date.now() - cast2.startedAt;
+      if (age2 > CAST_TOKEN_MAX_AGE_MS || age2 < -60 * 1e3) {
+        send(res, 200, { ok: true, released: true });
+        return;
+      }
+      const outcome = await updateDoc(async (loaded) => {
+        const list = pruneUsed(loaded.doc && loaded.doc.releasedCases, Date.now());
+        if (list.some((row) => row.id === cast2.nonce)) return { status: 200, body: { ok: true, released: true } };
+        return { write: withDoc(loaded, { entries: loaded.entries, usedCasts: loaded.usedCasts, releasedCases: [...list, { id: cast2.nonce, at: cast2.startedAt }] }), status: 200, body: { ok: true, released: true } };
+      });
+      send(res, outcome.status, outcome.body);
+      return;
+    }
     if (action === "start_cast") {
       const seed = crypto2.randomBytes(4).readUInt32BE(0);
       send(res, 200, { ok: true, player, seed, castToken: issueCastToken(player, seed) });
@@ -6041,6 +6146,10 @@ module.exports = async function handler(req, res) {
     }
     if (body.caught !== true) {
       send(res, 400, { ok: false, error: "Only landed catches can be posted" });
+      return;
+    }
+    if (cast.sunken !== void 0) {
+      send(res, 409, { ok: false, error: "Sunken Cases stay off the leaderboard", final: true });
       return;
     }
     const clean = body.clean === true;

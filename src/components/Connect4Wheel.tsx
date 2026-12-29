@@ -3,7 +3,8 @@ import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import './Connect4Wheel.css'
 
-export type WheelState = { next: string | null; left: number; total: number; spins: number; previewTest?: boolean }
+export type WheelState = { next: string | null; left: number; total: number; spins: number; today?: number; dailyLimit?: number; resetsAt?: number; previewTest?: boolean }
+export const SPIN_LIMIT_TEXT = 'Daily spin limit reached, spins reset at midnight ET.'
 export type WheelSpin = { id: string; peg: number; wedge: number; kind: 'cash' | 'jackpot'; payout: number }
 type SpinResponse = { ok?: boolean; spin?: WheelSpin; last?: WheelSpin; replay?: boolean; balance?: number; wheel?: WheelState; entries?: unknown[]; error?: string }
 
@@ -184,6 +185,20 @@ export function Connect4Wheel({ wheel, signedIn, locked, fresh, onSpun, onSigned
   const left = spinId ? wheel?.left ?? 0 : 0
   const ready = !!spinId && !busy
 
+  const [now, setNow] = useState(() => Date.now())
+  const resetsAt = wheel?.resetsAt ?? 0
+  useEffect(() => {
+    if (!resetsAt) return
+    setNow(Date.now())
+    const wait = resetsAt - Date.now()
+    if (wait <= 0) return
+    const id = window.setTimeout(() => setNow(Math.max(Date.now(), resetsAt)), Math.min(wait + 250, 2 ** 31 - 1))
+    return () => window.clearTimeout(id)
+  }, [resetsAt])
+  const limit = wheel?.dailyLimit ?? 3
+  const today = resetsAt && now >= resetsAt ? 0 : Math.min(limit, Math.max(0, wheel?.today ?? 0))
+  const capped = signedIn && !!wheel && today >= limit
+
   const spin = async () => {
     if (inFlight.current || !spinId) return
     inFlight.current = true
@@ -291,6 +306,7 @@ export function Connect4Wheel({ wheel, signedIn, locked, fresh, onSpun, onSigned
   const idleText = !signedIn ? 'Sign in and beat the Bot to earn a spin.'
     : locked ? 'Finish switching players to spin.'
     : left > 0 ? (fresh ? 'You beat the Bot! ' : '') + (left > 1 ? left + ' spins ready.' : 'Your reward spin is ready.')
+    : capped ? 'Wins still count on the leaderboard. New spins unlock at midnight ET.'
     : 'Beat the Bot to earn a spin.'
 
   return (
@@ -303,6 +319,17 @@ export function Connect4Wheel({ wheel, signedIn, locked, fresh, onSpun, onSigned
         </div>
         <button type="button" className="cw-sound" onClick={toggleMute} aria-pressed={!muted} aria-label={muted ? 'Turn wheel sound on' : 'Mute wheel sound'}>{muted ? '🔇' : '🔊'}</button>
       </div>
+      {signedIn && wheel && (
+        <div className={'cw-daily' + (capped ? ' capped' : '')} data-testid="c4-wheel-daily" data-today={today} data-limit={limit}>
+          <div className="cw-daily-row">
+            <span className="cw-daily-count" data-testid="c4-wheel-today">Spins today: <b>{today}/{limit}</b></span>
+            <span className="cw-pips" aria-hidden="true">
+              {Array.from({ length: limit }, (_, i) => <i key={i} className={i < today ? 'on' : ''} />)}
+            </span>
+          </div>
+          <p data-testid="c4-wheel-daily-note">{capped ? SPIN_LIMIT_TEXT : 'Earn up to ' + limit + ' spins a day. Resets at midnight ET.'}</p>
+        </div>
+      )}
       <div className={'cw-stage' + (fast ? ' fast' : '') + (phase === 'done' ? ' done' : '')}>
         <svg viewBox="-222 -236 444 458" role="img" aria-label="OG reward wheel with prizes from 1,000 to 10,000 SC and a 1,000,000 SC jackpot">
           <defs>
@@ -344,7 +371,7 @@ export function Connect4Wheel({ wheel, signedIn, locked, fresh, onSpun, onSigned
           : <span>{busy ? 'Round and round it goes…' : idleText}</span>}
       </div>
       <button type="button" className="cw-go" onClick={() => void spin()} disabled={!ready} data-testid="c4-wheel-spin">
-        {busy ? 'Spinning…' : error && ready ? 'Try again' : ready ? (result ? 'Spin again' : 'Spin the wheel') : 'No spin yet'}
+        {busy ? 'Spinning…' : error && ready ? 'Try again' : ready ? (result ? 'Spin again' : 'Spin the wheel') : capped ? 'Back at midnight' : 'No spin yet'}
       </button>
       {children}
       {party && <JackpotParty onClose={closeParty} />}

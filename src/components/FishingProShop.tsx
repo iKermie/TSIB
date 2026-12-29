@@ -31,8 +31,8 @@ interface Item { id: ItemId; slot: 'lure' | 'line'; name: string; price: number;
 
 export const SHOP_ITEMS: Item[] = [
   { id: 'spinner', slot: 'lure', name: 'Spinner', price: 500, casts: 25, color: '#cfd6df', effect: '+15% fish weight', detail: 'Reliable bump on every catch.' },
-  { id: 'glow', slot: 'lure', name: 'Glow Jig', price: 1500, casts: 25, color: '#4fd1a5', effect: 'Better rare odds', detail: 'Rare+ chance 27% → 37%. Mythic odds double.' },
-  { id: 'golden', slot: 'lure', name: 'Golden Lure', price: 5000, casts: 10, color: '#ffd73c', effect: '+50% weight + rarity', detail: 'Rare+ chance 55%. Mythic odds about 6×.' },
+  { id: 'glow', slot: 'lure', name: 'Glow Jig', price: 1500, casts: 25, color: '#4fd1a5', effect: 'Better rare odds', detail: 'Rare+ chance 27% → 37%. Mythic odds double. Sunken Cases 1.5×.' },
+  { id: 'golden', slot: 'lure', name: 'Golden Lure', price: 5000, casts: 10, color: '#ffd73c', effect: '+50% weight + rarity', detail: 'Rare+ chance 55%. Mythic odds about 6×. Sunken Cases 2.5×.' },
   { id: 'braided', slot: 'line', name: 'Braided', price: 2000, color: '#7fb7c9', effect: 'Big fish fight weaker', detail: 'Half the reel loss on Rare+. +20% weight ceiling.' },
   { id: 'titanium', slot: 'line', name: 'Titanium', price: 7500, color: '#b56cff', effect: 'Heavy fish never snap', detail: 'No snaps on Rare+. +40% weight ceiling.' },
 ]
@@ -79,8 +79,8 @@ export function loadGear(playerId: string) {
   return retrying({ action: 'proshop_status', playerId }, 12000)
 }
 
-export function startGearedCast(playerId: string, player: string) {
-  return retrying({ action: 'proshop_cast', playerId, player, requestId: requestId() }, 7000)
+export function startGearedCast(playerId: string, player: string, extra?: Record<string, unknown>) {
+  return retrying({ ...extra, action: 'proshop_cast', playerId, player, requestId: requestId() }, 7000)
 }
 
 function Icon({ item }: { item: Item }) {

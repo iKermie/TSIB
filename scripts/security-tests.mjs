@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import { connect4Tests } from './connect4-tests.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tsib-sec-'))
@@ -916,6 +917,8 @@ t('wheel: a verified win earns one spin, pays once, and replays are rejected', a
 
   const setUp = (id) => {
     const d = cdisk(); d.games[p] = { id, color: 0, moves: '121212', at: Date.now(), seq: 3, posted: false }
+    // This check exercises the payout path over many wins; the daily cap has its own tests.
+    if (d.wheel && d.wheel[p]) delete d.wheel[p].daily
     d.version++; drives['the-stack-flappy'].files[CFILE] = JSON.stringify(d); drives['the-stack-flappy'].rev++
   }
   const winGame = async (id) => {
@@ -1118,6 +1121,8 @@ t('wheel: admin-granted win leaves one spin that pays once', async () => {
   assert.equal(cd.wheel[p].pending.length, 2); assert.equal(cd.wheel[p].seq, 3)
   assert.equal(cd.entries.find((e) => e.player === 'Chin').wins, 3)
 })
+
+connect4Tests({ t, root, tmp, req, instance, call, jar, admin, drives, CFILE, cdisk, mutateDisk, T, rbLogin, disk })
 
 let failed = 0
 console.log('(security) bank and Connect 4 hardening')

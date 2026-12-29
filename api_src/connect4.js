@@ -3,7 +3,7 @@
 // The server holds each player's current game and chooses every Bot move.
 const crypto = require('node:crypto')
 const { getVercelOidcToken } = require('@vercel/oidc')
-const { replay } = require('./connect4-rules')
+const { replay, rankBoard } = require('./connect4-rules')
 const engine = require('./connect4-engine')
 const wheel = require('./connect4-wheel')
 
@@ -16,6 +16,8 @@ const MAX_AGE = 7 * 24 * 60 * 60 * 1000
 const IDLE_MS = 24 * 60 * 60 * 1000
 const MAX_USED = 5000
 const DAILY_GAMES = 100
+// Rewarded wheel spins a player can earn per America/New_York day.
+const DAILY_SPINS = 3
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
 const DRIVE_BASE = 'https://api.vercel.com/v1/drives/'
 const DRIVE_QUERY = '?projectId=prj_AkyUI80LU8w1eZZ655FIALS9TkiW&teamId=team_Vra1u7CvdZX7nEJtdhj7rIxy'
@@ -182,7 +184,7 @@ async function updateDoc(mutate, freshFirst = false, allowCache = false, pre = n
     const result = await mutate(loaded)
     if (settledIdle && !result.write && !result.retry) {
       result.write = true
-      if (result.body) result.body.entries = sorted(loaded.entries)
+      if (result.body) result.body.entries = rankBoard(loaded.entries)
     }
     if ((result.retry || (loaded.fromCache && !result.write && !result.settled)) && attempt === 0) continue
     if (!result.write) return result
@@ -204,7 +206,7 @@ async function updateDoc(mutate, freshFirst = false, allowCache = false, pre = n
       cachedDoc = w.revision ? { text, revision: w.revision, version: doc.version, at: Date.now() } : null
       writeFloor = w.revision || writeFloor
     }
-    boardCache = { at: Date.now(), entries: sorted(doc.entries), version: doc.version }
+    boardCache = { at: Date.now(), entries: rankBoard(doc.entries), version: doc.version }
     return result
   }
   throw new StorageUnavailable('Drive busy, try again')
@@ -227,7 +229,7 @@ async function board() {
     if (boardCache && boardCache.version >= doc.version && Date.now() - boardCache.at < 10000) return boardCache.entries
   }
   if (boardCache && doc.version < boardCache.version) return boardCache.entries
-  boardCache = { at: Date.now(), entries: sorted(doc.entries), version: doc.version }
+  boardCache = { at: Date.now(), entries: rankBoard(doc.entries), version: doc.version }
   return boardCache.entries
 }
 
@@ -354,14 +356,14 @@ function addBotMove(g) {
 }
 function gameView(pid, g) {
   const s = replay(g.moves, g.color, g.resigned)
-  return { id: g.id, color: g.color, moves: g.moves, result: s.result, resigned: !!g.resigned, line: s.line, posted: !!g.posted, token: tokenFor(pid, g) }
+  return { id: g.id, color: g.color, moves: g.moves, result: s.result, resigned: !!g.resigned, line: s.line, posted: !!g.posted, ...(g.spinCapped ? { spinCapped: true } : {}), token: tokenFor(pid, g) }
 }
 function view(pid, g, doc, extra = {}) {
-  return { ok: true, player: ROSTER[pid], playerId: pid, game: g ? gameView(pid, g) : null, ...(doc ? { entries: sorted(doc.entries), wheel: wheelView(doc, pid) } : {}), ...extra }
+  return { ok: true, player: ROSTER[pid], playerId: pid, game: g ? gameView(pid, g) : null, ...(doc ? { entries: rankBoard(doc.entries), wheel: wheelView(doc, pid) } : {}), ...extra }
 }
 const playerMoved = (g) => g.moves.length > (g.color === 0 ? 0 : 1)
 
-function record(doc, pid, g) {
+function record(doc, pid, g, opts = {}) {
   if (g.posted) return
   const result = replay(g.moves, g.color, g.resigned).result
   if (!result) return
@@ -375,14 +377,17 @@ function record(doc, pid, g) {
     updatedAt: new Date().toISOString(),
   }
   if (old && Number(old.wheel) > 0) entry.wheel = old.wheel
-  if (result === 'win') grantSpin(doc, pid, g.id, g.at)
+  if (result === 'win') {
+    if (opts.bypassCap === true) grantSpin(doc, pid, g.id, g.at)
+    else if (!grantDailySpin(doc, pid, g.id, g.at)) g.spinCapped = true
+  }
   doc.entries = sorted([...doc.entries.filter(e => e.player !== player), entry])
   const now = Date.now()
   doc.usedRuns = [...doc.usedRuns.filter(row => row && typeof row.id === 'string' && Number.isFinite(row.at) && now - row.at < MAX_AGE * 2), { id: g.id, at: g.at }].slice(-MAX_USED)
   g.posted = true
 }
 
-// ---- Reward wheel. Each verified win leaves one unspent spin token in the ledger. ----
+// ---- Reward wheel. A verified win leaves one unspent spin token in the ledger, up to DAILY_SPINS a day. ----
 function wheelOf(doc, pid) {
   if (!doc.wheel) doc.wheel = {}
   const w = doc.wheel[pid] && typeof doc.wheel[pid] === 'object' ? doc.wheel[pid] : { seq: 0, pending: [], total: 0, spins: 0 }
@@ -422,7 +427,44 @@ function grantSpin(doc, pid, id, at) {
   w.pending.push({ id, seq: w.seq, at })
   doc.wheel[pid] = w
 }
+const ET_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' })
+function spinDay(now = Date.now()) {
+  const parts = {}
+  for (const p of ET_DAY.formatToParts(new Date(now))) parts[p.type] = p.value
+  return parts.year + '-' + parts.month + '-' + parts.day
+}
+// Next midnight in New York, found by stepping forward across the day boundary (handles DST).
+function nextSpinReset(now = Date.now()) {
+  const today = spinDay(now)
+  let lo = now, hi = now + 26 * 60 * 60 * 1000
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2)
+    if (spinDay(mid) === today) lo = mid; else hi = mid
+  }
+  return hi
+}
+function spinsToday(w, now = Date.now()) {
+  const d = w && w.daily
+  if (!d || typeof d !== 'object' || d.day !== spinDay(now)) return 0
+  return Math.max(0, Math.floor(Number(d.n) || 0))
+}
+// Called from record inside updateDoc, so the count and the spin land in the same conditional write.
+function grantDailySpin(doc, pid, id, at) {
+  const now = Date.now()
+  const w = wheelOf(doc, pid)
+  doc.wheel[pid] = w
+  const used = spinsToday(w, now)
+  if (used >= DAILY_SPINS) return false
+  const before = w.pending.length
+  grantSpin(doc, pid, id, at)
+  if (w.pending.length > before) {
+    w.daily = { day: spinDay(now), n: used + 1 }
+    doc.wheel[pid] = w
+  }
+  return true
+}
 function wheelView(doc, pid) {
+  const now = Date.now()
   const w = doc.wheel && doc.wheel[pid]
   const pending = w && Array.isArray(w.pending) ? w.pending : []
   return {
@@ -430,6 +472,9 @@ function wheelView(doc, pid) {
     left: pending.length,
     total: w ? Number(w.total) || 0 : 0,
     spins: w ? Number(w.spins) || 0 : 0,
+    today: Math.min(DAILY_SPINS, spinsToday(w, now)),
+    dailyLimit: DAILY_SPINS,
+    resetsAt: nextSpinReset(now),
   }
 }
 
@@ -470,7 +515,7 @@ async function handleWheel(req, res, credit) {
       const used = !!(w.last && w.last.id === spinId)
       return { status: used ? 409 : 403, body: {
         ok: false, replay: used, error: used ? 'That spin was already used.' : 'No spin available. Win a game to earn one.',
-        ...(used ? { last: w.last } : {}), wheel: wheelView(doc, pid), entries: sorted(doc.entries),
+        ...(used ? { last: w.last } : {}), wheel: wheelView(doc, pid), entries: rankBoard(doc.entries),
       } }
     }
     const peg = wheel.roll()
@@ -510,7 +555,7 @@ async function handleWheel(req, res, credit) {
       const player = ROSTER[pid]
       const entry = doc.entries.find((e) => e.player === player)
       if (entry && w.total > 0) entry.wheel = w.total
-      return { write: true, status: 200, body: { ok: true, spin: w.last, balance: paid.balance, wheel: wheelView(doc, pid), entries: sorted(doc.entries) } }
+      return { write: true, status: 200, body: { ok: true, spin: w.last, balance: paid.balance, wheel: wheelView(doc, pid), entries: rankBoard(doc.entries) } }
     }, true, true))
     send(res, done.status, done.body)
   } catch (err) {
@@ -659,7 +704,7 @@ async function handleAdmin(req, res, given) {
     }
     // A synthetic finished win, recorded like any other. The player's current game is left alone.
     const game = { id, color: 0, moves: '1212121', at, seq: 0, posted: false }
-    record(doc, pid, game)
+    record(doc, pid, game, { bypassCap: true })
     const after = wheelOf(doc, pid)
     const spin = after.pending.find((s) => s && s.id === id)
     if (!game.posted || !spin) throw new Error('Admin grant was not recorded')

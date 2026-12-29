@@ -985,6 +985,90 @@ var require_fishing_gear = __commonJS({
   }
 });
 
+// api_src/fishing-cases.js
+var require_fishing_cases = __commonJS({
+  "api_src/fishing-cases.js"(exports2, module2) {
+    "use strict";
+    var BASE_CHANCE = 1 / 75;
+    var LURE_MULTIPLIERS = { glow: 1.5, golden: 2.5 };
+    var CASES = [
+      ["reaver", 100],
+      ["prime", 100],
+      ["rgx", 200],
+      ["magepunk", 100],
+      ["oni", 100],
+      ["glitchpop", 200],
+      ["ion", 100],
+      ["gaia", 100],
+      ["sovereign", 100],
+      ["singularity", 200],
+      ["araxys", 200],
+      ["prelude", 200],
+      ["kuronami", 200],
+      ["sentinels", 200],
+      ["neptune", 100],
+      ["mystbloom", 200],
+      ["neo-frontier", 200],
+      ["dark-gothic", 220],
+      ["dragon-mythic", 225],
+      ["tactical", 135],
+      ["scifi-cyber", 225],
+      ["arcade-toy", 200],
+      ["anime-spirit", 225],
+      ["champions", 500],
+      ["luxury-celestial", 100],
+      ["ocean-abyss", 135],
+      ["street-neon", 225],
+      ["arcane-magic", 200],
+      ["winter-festival", 75],
+      ["forged-melee", 75]
+    ];
+    var POOL = CASES.map(([id, price]) => ({ id, price, weight: Math.round(1e6 / price) }));
+    var TOTAL = POOL.reduce((s, c) => s + c.weight, 0);
+    var IDS = new Set(POOL.map((c) => c.id));
+    function rng(seed) {
+      let a = seed >>> 0;
+      return function nextRand() {
+        a = a + 1831565813 >>> 0;
+        let t = Math.imul(a ^ a >>> 15, 1 | a);
+        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+        return ((t ^ t >>> 14) >>> 0) / 4294967296;
+      };
+    }
+    function chanceFor(gear) {
+      const lure = gear && gear.lure;
+      const mul = typeof lure === "string" && Object.prototype.hasOwnProperty.call(LURE_MULTIPLIERS, lure) ? LURE_MULTIPLIERS[lure] : 1;
+      return BASE_CHANCE * mul;
+    }
+    function pickCase(u) {
+      let roll = u * TOTAL;
+      for (const c of POOL) {
+        if (roll < c.weight) return c.id;
+        roll -= c.weight;
+      }
+      return POOL[POOL.length - 1].id;
+    }
+    function draws(seed) {
+      const rand = rng(seed);
+      rand();
+      rand();
+      rand();
+      return [rand(), rand()];
+    }
+    function rollDrop(seed, gear) {
+      const [drop, which] = draws(seed);
+      return drop < chanceFor(gear) ? pickCase(which) : null;
+    }
+    var isCase = (id) => typeof id === "string" && IDS.has(id);
+    function stamp(cast, gear) {
+      const id = rollDrop(cast.seed, gear);
+      if (id) cast.sunken = id;
+      return cast;
+    }
+    module2.exports = { BASE_CHANCE, LURE_MULTIPLIERS, POOL, TOTAL, chanceFor, pickCase, draws, rollDrop, isCase, stamp };
+  }
+});
+
 // ../../workspace/stack_deploy/vc31/apibuild/node_modules/@vercel/oidc/dist/until-aborted.js
 var require_until_aborted = __commonJS({
   "../../workspace/stack_deploy/vc31/apibuild/node_modules/@vercel/oidc/dist/until-aborted.js"(exports2, module2) {
@@ -6261,7 +6345,17 @@ var require_connect4_rules = __commonJS({
       else if (resigned) result = "loss";
       return { board, result, line, winner, turn: moves.length % 2 };
     }
-    module2.exports = { replay, linesThrough };
+    function gamesOf(e) {
+      return (Number(e.wins) || 0) + (Number(e.losses) || 0) + (Number(e.draws) || 0);
+    }
+    function winPct(e) {
+      const n = gamesOf(e);
+      return n > 0 ? Math.round((Number(e.wins) || 0) * 100 / n) : 0;
+    }
+    function rankBoard(entries) {
+      return entries.filter((e) => e && gamesOf(e) > 0).map((e) => ({ ...e, winPct: winPct(e) })).sort((a, b) => b.winPct - a.winPct || b.wins - a.wins || gamesOf(a) - gamesOf(b) || String(a.player).localeCompare(String(b.player)));
+    }
+    module2.exports = { replay, linesThrough, gamesOf, winPct, rankBoard };
   }
 });
 
@@ -6269,33 +6363,126 @@ var require_connect4_rules = __commonJS({
 var require_connect4_engine = __commonJS({
   "api_src/connect4-engine.js"(exports2, module2) {
     "use strict";
-    var zlib = require("node:zlib");
-    var wasm = "AGFzbQEAAAABFwVgAABgAX8Bf2AAAX9gAAF8YAJ/fwF/AwkIAAECAwIEAgIEBQFwAQEBBQMBAAIGCAF/AUGAgAQLBz0HBm1lbW9yeQIABXJlc2V0AAAEcGxheQABBXZhbHVlAAIFY291bnQAAwZjaG9vc2UABghldmFsdWF0ZQAHCrYgCOsBAQF/AkBBAC0AoICEgAANAEGACEAAIQBBAEKAgICAgIA/NwPggISAAEEAQoCAgICAPzcD2ICEgABBAEKAgICAPzcD0ICEgABBAEKAgIA/NwPIgISAAEEAQoCAPzcDwICEgABBAEKAPzcDuICEgABBAEI/NwOwgISAAEEAQQE6AKCAhIAAQQAgAEEQdDYCpICEgABBAEEAKQPogISAAEKBgYGBgYEBhDcD6ICEgABBAEEAKQPwgISAAEK/v7+/v78/hDcD8ICEgAALQQBCADcDgIGEgABBAEIANwP4gISAAEEAQQA2AoiBhIAAC+oBAgJ/A35BACEBAkAgAEEGSw0AQQAoAoiBhIAAIgJBKUoNAEEAIQFBACkDgIGEgAAiA0EAKQP4gISAAIUiBEIBiCAEgyIFQgKIIAWDQgBSDQAgBEIHiCAEgyIFQg6IIAWDQgBSDQAgBEIGiCAEgyIFQgyIIAWDQgBSDQAgBEIIiCAEgyIFQhCIIAWDQgBSDQBBACEBQQApA+iAhIAAIAN8QQApA/CAhIAAgyAAQQN0KQOwgISAAIMiBVANAEEAIAQ3A/iAhIAAQQAgBSADhDcDgIGEgABBASEBQQAgAkEBajYCiIGEgAALIAELCwBBACgCjIGEgAALDABBACkDkIGEgAC5C/ENBQF/Bn4DfwF+A39BAEIANwOQgYSAAAJAAkBBACgCiIGEgAAiAEEpSg0AQQApA4CBhIAAIgFBACkD+ICEgAAiAoUiA0IBiCADgyIEQgKIIASDQgBSDQAgA0IHiCADgyIEQg6IIASDQgBSDQAgA0IGiCADgyIEQgyIIASDQgBSDQAgA0IIiCADgyIDQhCIIAODQgBSDQACQAJAAkACQAJAQQApA+iAhIAAIgUgAXxBACkD8ICEgAAiBoMiBEEAKQPIgISAAIMiA1ANAEEDIQcgAyAChCIDQgGIIAODIgFCAoggAYNCAFINASADQgeIIAODIgFCDoggAYNCAFINASADQgaIIAODIgFCDIggAYNCAFINASADQgiIIAODIgNCEIggA4NCAFINAQsCQCAEQQApA8CAhIAAgyIDUA0AQQIhByADIAKEIgNCAYggA4MiAUICiCABg0IAUg0BIANCB4ggA4MiAUIOiCABg0IAUg0BIANCBoggA4MiAUIMiCABg0IAUg0BIANCCIggA4MiA0IQiCADg0IAUg0BCwJAIARBACkD0ICEgACDIgNQDQBBBCEHIAMgAoQiA0IBiCADgyIBQgKIIAGDQgBSDQEgA0IHiCADgyIBQg6IIAGDQgBSDQEgA0IGiCADgyIBQgyIIAGDQgBSDQEgA0IIiCADgyIDQhCIIAODQgBSDQELAkAgBEEAKQO4gISAAIMiA1ANAEEBIQcgAyAChCIDQgGIIAODIgFCAoggAYNCAFINASADQgeIIAODIgFCDoggAYNCAFINASADQgaIIAODIgFCDIggAYNCAFINASADQgiIIAODIgNCEIggA4NCAFINAQsCQCAEQQApA9iAhIAAgyIDUA0AQQUhByADIAKEIgNCAYggA4MiAUICiCABg0IAUg0BIANCB4ggA4MiAUIOiCABg0IAUg0BIANCBoggA4MiAUIMiCABg0IAUg0BIANCCIggA4MiA0IQiCADg0IAUg0BCwJAIARBACkDsICEgACDIgNQDQBBACEHIAMgAoQiA0IBiCADgyIBQgKIIAGDQgBSDQEgA0IHiCADgyIBQg6IIAGDQgBSDQEgA0IGiCADgyIBQgyIIAGDQgBSDQEgA0IIiCADgyIDQhCIIAODQgBSDQELAkAgBEEAKQPggISAAIMiA1ANAEEGIQcgAyAChCIDQgGIIAODIgRCAoggBINCAFINASADQgeIIAODIgRCDoggBINCAFINASADQgaIIAODIgRCDIggBINCAFINASADQgiIIAODIgNCEIggA4NCAFINAQtBASEHQQBBARCFgICAAEEATA0BQSsgAGtBAXYhCAwCC0EAQSsgAGtBAXY2AoyBhIAAIAcPC0EAIQdBfyEIQX9BABCFgICAAEF/Sg0BQQBBKiAAa0EBdmshBwsgByAITg0AA0AgCCAHa0EBdiAHaiIAIABBAWoQhYCAgAAiCSAHIAkgAEoiABsiByAIIAkgABsiCEgNAAsLQQAgBzYCjIGEgAACQEEAKAKkgISAACAFQQApA4CBhIAAIgp8IgRBACkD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ASAAQQhqIAApAwA3AwAgA0EEaiAhNgIAIAFBBGogASgCADYCACADQXxqIQMgAEF4aiEAIAFBfGohASASQX9qIhJBAWpBAUsNAAtBACESCyAeQQFqIR4gAkEgaiASQQJ0IgNqICA2AgAgAkHAAGogEkEDdGogCzcDACACIANqIB82AgALIB1BAWoiHUEHRw0ACyACKAIAIR8CQAJAIB5BAU4NAEGcfyEDDAELIB5Bf2ohICAEQQFqIR5BACATayEdQZx/IQMgAkHAAGohASACISEgFCEAA0AgICESQQAgCjcD+ICEgABBACAeNgKIgYSAAEEAIAEpAwAgBoQ3A4CBhIAAIB1BACAAaxCFgICAACEgQQAgBjcDgIGEgABBACAINwP4gISAAEEAIAQ2AoiBhIAAAkAgA0EAICBrIiBODQAgISgCACEfICAhAwsCQCADIAAgAyAAShsiACATTg0AICFBBGohISABQQhqIQEgEkF/aiEgIBINAQsLIBcpAwAhGAsCQCAYIBZRDQAgF0GcyQE7AQggFyAWNwMACyAXIAQ6AAsCQCADIBRMDQAgAyAXLAAITA0AIBcgAzoACAsCQCADIBNODQAgAyAXLAAJTg0AIBcgAzoACQsgF0EGIB9rIB8gFRs6AAoLIAJBgAFqJICAgIAAIAMLCAAQhICAgAALpwEBBH9BACEAAkBBACgCiIGEgAAiAUEqRg0AQSsgAWtBAm0hAkEBIQACQEEAQQEQhYCAgABBAEoNAEF/IQICQEF/QQAQhYCAgABBf0wNAEEADwtBAEEAQSogAWtBAXZrIAFBKEobIQALIAAgAk4NAANAIAIgAGtBAXYgAGoiASABQQFqEIWAgIAAIgMgACADIAFKIgEbIgAgAiADIAEbIgJIDQALCyAACwskAQBBgIAECxwDAAAAAgAAAAQAAAABAAAABQAAAAAAAAAGAAAAAHsEbmFtZQAKCWNvcmUud2FzbQFICAAFcmVzZXQBCHBsYXlNb3ZlAgV2YWx1ZQMFY291bnQEBmNob29zZQUGc2VhcmNoBgxjaG9vc2VFeHBvcnQHCGV2YWx1YXRlBxIBAA9fX3N0YWNrX3BvaW50ZXIJCgEABy5yb2RhdGEAeglwcm9kdWNlcnMBDHByb2Nlc3NlZC1ieQEFY2xhbmdaMjIuMS42IChodHRwczovL2NvZGViZXJnLm9yZy9Zb1dBU1AvbGx2bS1wcm9qZWN0IGE4OTgyZDMwM2M0OWE5ZTlmMGVjNjZmZDJhYjZkZTIxODBmNThjY2MpAJQBD3RhcmdldF9mZWF0dXJlcwgrC2J1bGstbWVtb3J5Kw9idWxrLW1lbW9yeS1vcHQrFmNhbGwtaW5kaXJlY3Qtb3ZlcmxvbmcrCm11bHRpdmFsdWUrD211dGFibGUtZ2xvYmFscysTbm9udHJhcHBpbmctZnB0b2ludCsPcmVmZXJlbmNlLXR5cGVzKwhzaWduLWV4dA==";
-    var packedBook = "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";
-    var instance = null;
-    var book = null;
-    function load() {
-      if (!instance) {
-        instance = new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(wasm, "base64")), {}).exports;
-        book = JSON.parse(zlib.gunzipSync(Buffer.from(packedBook, "base64")).toString("utf8"));
+    var crypto3 = require("node:crypto");
+    var COLS = 7;
+    var ROWS = 6;
+    var ORDER = [3, 2, 4, 1, 5, 0, 6];
+    var BLOCK_PCT = 85;
+    var SLIP_PCT = 14;
+    var DEPTH = 2;
+    var NOISE = 10;
+    var WIN = 1e5;
+    var rand = (n) => crypto3.randomInt(n);
+    var chance = (pct) => rand(100) < pct;
+    var pick = (list) => list[rand(list.length)];
+    var WINDOWS = [];
+    for (let c = 0; c < COLS; c++) for (let r = 0; r < ROWS; r++) {
+      for (const [dc, dr] of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
+        const ec = c + 3 * dc, er = r + 3 * dr;
+        if (ec < 0 || ec >= COLS || er < 0 || er >= ROWS) continue;
+        WINDOWS.push([0, 1, 2, 3].map((k) => (c + k * dc) * ROWS + (r + k * dr)));
       }
     }
-    function choose(moves) {
-      load();
-      const cols = Array.from({ length: 7 }, () => []);
-      for (let i = 0; i < moves.length; i++) cols[Number(moves[i]) - 1].push(i % 2 === 0 ? 1 : 2);
-      const a = cols.map((c) => c.join("")).join("|");
-      const m = cols.slice().reverse().map((c) => c.join("")).join("|");
-      const key = a <= m ? a : m;
-      if (Object.prototype.hasOwnProperty.call(book, key)) {
-        const c = book[key];
-        return a <= m ? c : 6 - c;
-      }
-      instance.reset();
+    function position(moves) {
+      if (typeof moves !== "string" || moves.length >= COLS * ROWS || !/^[1-7]*$/.test(moves)) throw new Error("Invalid position");
+      const cells = new Int8Array(COLS * ROWS);
+      const height = new Int8Array(COLS);
       for (let i = 0; i < moves.length; i++) {
-        if (!instance.play(Number(moves[i]) - 1)) throw new Error("Invalid position");
+        const c = moves.charCodeAt(i) - 49;
+        if (height[c] >= ROWS) throw new Error("Invalid position");
+        cells[c * ROWS + height[c]++] = i % 2 + 1;
       }
-      return instance.choose();
+      return { cells, height, count: moves.length };
+    }
+    var legal = (p) => ORDER.filter((c) => p.height[c] < ROWS);
+    function drop(p, c, who) {
+      p.cells[c * ROWS + p.height[c]++] = who;
+      p.count++;
+    }
+    function lift(p, c) {
+      p.cells[c * ROWS + --p.height[c]] = 0;
+      p.count--;
+    }
+    function connected(p, c, r) {
+      const who = p.cells[c * ROWS + r];
+      for (const [dc, dr] of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
+        let n = 1;
+        for (const s of [1, -1]) {
+          let x = c + dc * s, y = r + dr * s;
+          while (x >= 0 && x < COLS && y >= 0 && y < ROWS && p.cells[x * ROWS + y] === who) {
+            n++;
+            x += dc * s;
+            y += dr * s;
+          }
+        }
+        if (n >= 4) return true;
+      }
+      return false;
+    }
+    function winsWith(p, c, who) {
+      drop(p, c, who);
+      const won = connected(p, c, p.height[c] - 1);
+      lift(p, c);
+      return won;
+    }
+    var VALUE = [0, 1, 6, 28, WIN];
+    function evaluate(p, who) {
+      let score = 0;
+      for (const w of WINDOWS) {
+        let mine = 0, theirs = 0;
+        for (const i of w) {
+          const v = p.cells[i];
+          if (v === who) mine++;
+          else if (v) theirs++;
+        }
+        if (mine && !theirs) score += VALUE[mine];
+        else if (theirs && !mine) score -= VALUE[theirs];
+      }
+      for (let r = 0; r < p.height[3]; r++) score += p.cells[3 * ROWS + r] === who ? 4 : -4;
+      return score;
+    }
+    function search(p, who, depth, alpha, beta) {
+      if (p.count >= COLS * ROWS) return 0;
+      if (depth === 0) return evaluate(p, who);
+      const other = 3 - who;
+      let best = -Infinity;
+      for (const c of ORDER) {
+        if (p.height[c] >= ROWS) continue;
+        drop(p, c, who);
+        const v = connected(p, c, p.height[c] - 1) ? WIN + depth : -search(p, other, depth - 1, -beta, -alpha);
+        lift(p, c);
+        if (v > best) best = v;
+        if (best > alpha) alpha = best;
+        if (alpha >= beta) break;
+      }
+      return best;
+    }
+    function ranked(p, who, cols) {
+      const other = 3 - who;
+      return cols.map((c) => {
+        drop(p, c, who);
+        const v = -search(p, other, DEPTH - 1, -Infinity, Infinity);
+        lift(p, c);
+        return { c, v: v + rand(NOISE + 1) };
+      }).sort((a, b) => b.v - a.v).map((m) => m.c);
+    }
+    function choose(moves) {
+      const p = position(moves);
+      const who = moves.length % 2 + 1;
+      const other = 3 - who;
+      const cols = legal(p);
+      if (cols.length === 1) return cols[0];
+      const wins = cols.filter((c) => winsWith(p, c, who));
+      if (wins.length) return pick(wins);
+      const threats = cols.filter((c) => winsWith(p, c, other));
+      if (threats.length) {
+        if (chance(BLOCK_PCT)) return pick(threats);
+        const rest = cols.filter((c) => !threats.includes(c));
+        return rest.length ? ranked(p, who, rest)[0] : pick(threats);
+      }
+      const order = ranked(p, who, cols);
+      if (chance(SLIP_PCT)) return pick(order.slice(1, Math.max(3, Math.ceil(order.length * 0.75))));
+      return order[0];
     }
     module2.exports = { choose };
   }
@@ -6356,7 +6543,7 @@ var require_connect4 = __commonJS({
     "use strict";
     var crypto3 = require("node:crypto");
     var { getVercelOidcToken: getVercelOidcToken3 } = require_dist2();
-    var { replay } = require_connect4_rules();
+    var { replay, rankBoard } = require_connect4_rules();
     var engine = require_connect4_engine();
     var wheel = require_connect4_wheel();
     var ROSTER = {
@@ -6375,6 +6562,7 @@ var require_connect4 = __commonJS({
     var IDLE_MS = 24 * 60 * 60 * 1e3;
     var MAX_USED = 5e3;
     var DAILY_GAMES = 100;
+    var DAILY_SPINS = 3;
     var SESSION_TTL_MS2 = 30 * 24 * 60 * 60 * 1e3;
     var DRIVE_BASE = "https://api.vercel.com/v1/drives/";
     var DRIVE_QUERY2 = "?projectId=prj_AkyUI80LU8w1eZZ655FIALS9TkiW&teamId=team_Vra1u7CvdZX7nEJtdhj7rIxy";
@@ -6585,7 +6773,7 @@ var require_connect4 = __commonJS({
         const result = await mutate(loaded);
         if (settledIdle && !result.write && !result.retry) {
           result.write = true;
-          if (result.body) result.body.entries = sorted(loaded.entries);
+          if (result.body) result.body.entries = rankBoard(loaded.entries);
         }
         if ((result.retry || loaded.fromCache && !result.write && !result.settled) && attempt === 0) continue;
         if (!result.write) return result;
@@ -6610,7 +6798,7 @@ var require_connect4 = __commonJS({
           cachedDoc = w.revision ? { text, revision: w.revision, version: doc.version, at: Date.now() } : null;
           writeFloor = w.revision || writeFloor;
         }
-        boardCache = { at: Date.now(), entries: sorted(doc.entries), version: doc.version };
+        boardCache = { at: Date.now(), entries: rankBoard(doc.entries), version: doc.version };
         return result;
       }
       throw new StorageUnavailable2("Drive busy, try again");
@@ -6632,7 +6820,7 @@ var require_connect4 = __commonJS({
         if (boardCache && boardCache.version >= doc.version && Date.now() - boardCache.at < 1e4) return boardCache.entries;
       }
       if (boardCache && doc.version < boardCache.version) return boardCache.entries;
-      boardCache = { at: Date.now(), entries: sorted(doc.entries), version: doc.version };
+      boardCache = { at: Date.now(), entries: rankBoard(doc.entries), version: doc.version };
       return boardCache.entries;
     }
     function secret() {
@@ -6760,13 +6948,13 @@ var require_connect4 = __commonJS({
     }
     function gameView(pid, g) {
       const s = replay(g.moves, g.color, g.resigned);
-      return { id: g.id, color: g.color, moves: g.moves, result: s.result, resigned: !!g.resigned, line: s.line, posted: !!g.posted, token: tokenFor(pid, g) };
+      return { id: g.id, color: g.color, moves: g.moves, result: s.result, resigned: !!g.resigned, line: s.line, posted: !!g.posted, ...g.spinCapped ? { spinCapped: true } : {}, token: tokenFor(pid, g) };
     }
     function view(pid, g, doc, extra = {}) {
-      return { ok: true, player: ROSTER[pid], playerId: pid, game: g ? gameView(pid, g) : null, ...doc ? { entries: sorted(doc.entries), wheel: wheelView(doc, pid) } : {}, ...extra };
+      return { ok: true, player: ROSTER[pid], playerId: pid, game: g ? gameView(pid, g) : null, ...doc ? { entries: rankBoard(doc.entries), wheel: wheelView(doc, pid) } : {}, ...extra };
     }
     var playerMoved = (g) => g.moves.length > (g.color === 0 ? 0 : 1);
-    function record(doc, pid, g) {
+    function record(doc, pid, g, opts = {}) {
       if (g.posted) return;
       const result = replay(g.moves, g.color, g.resigned).result;
       if (!result) return;
@@ -6780,7 +6968,10 @@ var require_connect4 = __commonJS({
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
       };
       if (old && Number(old.wheel) > 0) entry.wheel = old.wheel;
-      if (result === "win") grantSpin(doc, pid, g.id, g.at);
+      if (result === "win") {
+        if (opts.bypassCap === true) grantSpin(doc, pid, g.id, g.at);
+        else if (!grantDailySpin(doc, pid, g.id, g.at)) g.spinCapped = true;
+      }
       doc.entries = sorted([...doc.entries.filter((e) => e.player !== player), entry]);
       const now = Date.now();
       doc.usedRuns = [...doc.usedRuns.filter((row) => row && typeof row.id === "string" && Number.isFinite(row.at) && now - row.at < MAX_AGE * 2), { id: g.id, at: g.at }].slice(-MAX_USED);
@@ -6821,14 +7012,53 @@ var require_connect4 = __commonJS({
       w.pending.push({ id, seq: w.seq, at });
       doc.wheel[pid] = w;
     }
+    var ET_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
+    function spinDay(now = Date.now()) {
+      const parts = {};
+      for (const p of ET_DAY.formatToParts(new Date(now))) parts[p.type] = p.value;
+      return parts.year + "-" + parts.month + "-" + parts.day;
+    }
+    function nextSpinReset(now = Date.now()) {
+      const today = spinDay(now);
+      let lo = now, hi = now + 26 * 60 * 60 * 1e3;
+      while (hi - lo > 1) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (spinDay(mid) === today) lo = mid;
+        else hi = mid;
+      }
+      return hi;
+    }
+    function spinsToday(w, now = Date.now()) {
+      const d = w && w.daily;
+      if (!d || typeof d !== "object" || d.day !== spinDay(now)) return 0;
+      return Math.max(0, Math.floor(Number(d.n) || 0));
+    }
+    function grantDailySpin(doc, pid, id, at) {
+      const now = Date.now();
+      const w = wheelOf(doc, pid);
+      doc.wheel[pid] = w;
+      const used = spinsToday(w, now);
+      if (used >= DAILY_SPINS) return false;
+      const before = w.pending.length;
+      grantSpin(doc, pid, id, at);
+      if (w.pending.length > before) {
+        w.daily = { day: spinDay(now), n: used + 1 };
+        doc.wheel[pid] = w;
+      }
+      return true;
+    }
     function wheelView(doc, pid) {
+      const now = Date.now();
       const w = doc.wheel && doc.wheel[pid];
       const pending = w && Array.isArray(w.pending) ? w.pending : [];
       return {
         next: pending[0] ? pending[0].id : null,
         left: pending.length,
         total: w ? Number(w.total) || 0 : 0,
-        spins: w ? Number(w.spins) || 0 : 0
+        spins: w ? Number(w.spins) || 0 : 0,
+        today: Math.min(DAILY_SPINS, spinsToday(w, now)),
+        dailyLimit: DAILY_SPINS,
+        resetsAt: nextSpinReset(now)
       };
     }
     async function retryStorage(fn) {
@@ -6884,7 +7114,7 @@ var require_connect4 = __commonJS({
             error: used ? "That spin was already used." : "No spin available. Win a game to earn one.",
             ...used ? { last: w.last } : {},
             wheel: wheelView(doc, pid),
-            entries: sorted(doc.entries)
+            entries: rankBoard(doc.entries)
           } };
         };
         const peg = wheel.roll();
@@ -6929,7 +7159,7 @@ var require_connect4 = __commonJS({
           const player = ROSTER[pid];
           const entry = doc.entries.find((e) => e.player === player);
           if (entry && w.total > 0) entry.wheel = w.total;
-          return { write: true, status: 200, body: { ok: true, spin: w.last, balance: paid.balance, wheel: wheelView(doc, pid), entries: sorted(doc.entries) } };
+          return { write: true, status: 200, body: { ok: true, spin: w.last, balance: paid.balance, wheel: wheelView(doc, pid), entries: rankBoard(doc.entries) } };
         }, true, true));
         send2(res, done.status, done.body);
       } catch (err) {
@@ -7103,7 +7333,7 @@ var require_connect4 = __commonJS({
           doc.wheel[pid] = w;
         }
         const game = { id, color: 0, moves: "1212121", at, seq: 0, posted: false };
-        record(doc, pid, game);
+        record(doc, pid, game, { bypassCap: true });
         const after = wheelOf(doc, pid);
         const spin = after.pending.find((s) => s && s.id === id);
         if (!game.posted || !spin) throw new Error("Admin grant was not recorded");
@@ -9493,6 +9723,7 @@ var devices = require_bank_sessions();
 var wagerTotals = require_wager_totals();
 var arcadeRewards = require_arcade_rewards();
 var fishingGear = require_fishing_gear();
+var fishingCases = require_fishing_cases();
 var { getVercelOidcToken: getVercelOidcToken2 } = require_dist2();
 var StorageUnavailable = class extends Error {
   constructor(message) {
@@ -10931,6 +11162,7 @@ function readFishCastToken(token) {
     if (!p || typeof p.player !== "string" || !Number.isFinite(p.startedAt) || typeof p.nonce !== "string" || !p.nonce) return null;
     if (!Number.isInteger(p.seed) || p.seed < 0 || p.seed > 4294967295) return null;
     if (p.gear !== void 0 && !fishingGear.decode(p.gear)) return null;
+    if (p.sunken !== void 0 && !fishingCases.isCase(p.sunken)) return null;
     return p;
   } catch {
     return null;
@@ -10960,6 +11192,22 @@ function proshopCastBody(cast) {
 function pruneSoldFishCasts(list, now) {
   return (Array.isArray(list) ? list : []).filter((row) => row && typeof row.id === "string" && Number.isFinite(row.at) && now - row.at < FISH_CAST_MAX_AGE_MS).slice(-500);
 }
+function pruneSunkenCases(list, now) {
+  return (Array.isArray(list) ? list : []).filter((row) => row && typeof row.id === "string" && Number.isFinite(row.at) && now - row.at <= FISH_CAST_MAX_AGE_MS);
+}
+async function readSunkenStatus(nonce) {
+  const r = await otherReadFresh("https://api.vercel.com/v1/drives/the-stack-flappy/fs", "/stack-fishing.json");
+  if (r.status === 404) return { released: false, calhoun: false };
+  let parsed;
+  try {
+    parsed = JSON.parse(r.text);
+  } catch {
+    throw new StorageUnavailable("Fishing file unreadable");
+  }
+  const released = Array.isArray(parsed && parsed.releasedCases) && parsed.releasedCases.some((row) => row && row.id === nonce);
+  const calhoun = Boolean(parsed && parsed.calhoun && parsed.calhoun.nonce === nonce);
+  return { released, calhoun };
+}
 var CALHOUN_SELL_VALUE = 6900;
 async function readCalhounRecord() {
   try {
@@ -10982,7 +11230,7 @@ async function isFishCastPostedOnBoard(nonce) {
     return false;
   }
 }
-var PLAYER_ACTIONS = /* @__PURE__ */ new Set(["blackjack_open", "blackjack_resume", "blackjack_buyin", "blackjack_topup", "blackjack_cashout", "blackjack_status", "blackjack_deal", "blackjack_hit", "blackjack_stand", "blackjack_double", "blackjack_split", "blackjack_insure", "blackjack_decline_insurance", "place_bet", "crash_wager", "crash_cashout", "crash_status", "roulette_spin", "sell_fish", "proshop_status", "proshop_buy", "proshop_equip", "proshop_cast", "claim", "unlock", "lock", "sign_out", "sign_out_everywhere", "case_open", "case_sell", "case_keep", "showcase_add", "showcase_remove", "showcase_move", "list_skin", "cancel_skin_listing", "buy_skin_listing", "propose_skin_trade", "accept_skin_trade", "decline_skin_trade", "cancel_skin_trade", "trade_up", "battle_create", "battle_cancel", "battle_join", "save_loadout"]);
+var PLAYER_ACTIONS = /* @__PURE__ */ new Set(["blackjack_open", "blackjack_resume", "blackjack_buyin", "blackjack_topup", "blackjack_cashout", "blackjack_status", "blackjack_deal", "blackjack_hit", "blackjack_stand", "blackjack_double", "blackjack_split", "blackjack_insure", "blackjack_decline_insurance", "place_bet", "crash_wager", "crash_cashout", "crash_status", "roulette_spin", "sell_fish", "fish_case_open", "proshop_status", "proshop_buy", "proshop_equip", "proshop_cast", "claim", "unlock", "lock", "sign_out", "sign_out_everywhere", "case_open", "case_sell", "case_keep", "showcase_add", "showcase_remove", "showcase_move", "list_skin", "cancel_skin_listing", "buy_skin_listing", "propose_skin_trade", "accept_skin_trade", "decline_skin_trade", "cancel_skin_trade", "trade_up", "battle_create", "battle_cancel", "battle_join", "save_loadout"]);
 function validStake(value) {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_STAKE;
 }
@@ -11207,7 +11455,7 @@ function claimRecord(secrets, playerId) {
   return c && c.expiresAt > Date.now() ? c : null;
 }
 var CASE_CATALOG = require_casesCatalog();
-var CASE_ACTIONS = /* @__PURE__ */ new Set(["case_open", "case_sell", "case_keep", "showcase_add", "showcase_remove", "showcase_move", "list_skin", "cancel_skin_listing", "buy_skin_listing", "propose_skin_trade", "accept_skin_trade", "decline_skin_trade", "cancel_skin_trade", "trade_up", "battle_create", "battle_cancel", "battle_join", "save_loadout"]);
+var CASE_ACTIONS = /* @__PURE__ */ new Set(["fish_case_open", "case_open", "case_sell", "case_keep", "showcase_add", "showcase_remove", "showcase_move", "list_skin", "cancel_skin_listing", "buy_skin_listing", "propose_skin_trade", "accept_skin_trade", "decline_skin_trade", "cancel_skin_trade", "trade_up", "battle_create", "battle_cancel", "battle_join", "save_loadout"]);
 function marketListings(state) {
   return Array.isArray(state.skinMarket) ? state.skinMarket : [];
 }
@@ -11728,7 +11976,42 @@ async function handleCases(req, res, store, action, body, playerId, account) {
       return send(res, 200, { ok: true, battle, balance: account.cash, cases: publicCases(state), ...publicExtras(state) });
     }
   }
-  if (action === "case_open") {
+  if (action === "fish_case_open") {
+    if (process.env.VERCEL_ENV !== "production" && !/^\/[a-z0-9-]+-preview\/[^/]+$/.test(DRIVE_FILE)) {
+      throw new StorageUnavailable("Sunken Case preview has no isolated bank");
+    }
+    const cast = readFishCastToken(body.castToken);
+    if (!cast || cast.sunken === void 0) return fail(400, "This catch is not a Sunken Case");
+    const box = CASE_CATALOG.cases.find((x) => x.id === cast.sunken);
+    if (!box) return fail(400, "Unknown case");
+    const now = Date.now();
+    const age = now - cast.startedAt;
+    if (age > FISH_CAST_MAX_AGE_MS || age < -60 * 1e3) return fail(400, "This Sunken Case expired. Cast again.");
+    if (age < FISH_CAST_MIN_ELAPSED_MS) return fail(400, "Sunken Case opened too quickly");
+    const opened = pruneSunkenCases(state.sunkenCases, now);
+    const prior = opened.find((row) => row.id === cast.nonce);
+    if (prior) {
+      if (prior.playerId !== playerId) return fail(409, "This Sunken Case was already opened");
+      const item2 = c.inventory.find((x) => x.id === prior.itemId) || null;
+      return send(res, 200, { ok: true, duplicate: true, item: item2, caseId: box.id, balance: account.cash, cases: publicCases(state), ...publicExtras(state) });
+    }
+    if (c.inventory.length >= CASE_CATALOG.maxInventory) return fail(400, "Inventory is full. Quicksell a skin in Cases, then open this one.");
+    if (!req.stackSunkenStatus) req.stackSunkenStatus = await readSunkenStatus(cast.nonce);
+    if (req.stackSunkenStatus.released) return fail(409, "This Sunken Case was released");
+    if (req.stackSunkenStatus.calhoun) return fail(409, "This catch is the Calhoun");
+    if (!wagerTotals.stored(state)) {
+      const origin = wagerOrigins.get(state);
+      state.wagerTotals = wagerTotals.seed(origin ? JSON.parse(origin).state : state, CASE_CATALOG);
+    }
+    if (!req.stackCaseRoll) req.stackCaseRoll = rollCaseSkin(box);
+    const item = { ...makeItem(req.stackCaseRoll, box.id), pending: false };
+    c.inventory.unshift(item);
+    noteBigPull(state, playerId, item, "case");
+    c.opened = (Number.isInteger(c.opened) ? c.opened : 0) + 1;
+    opened.push({ id: cast.nonce, at: cast.startedAt, playerId, itemId: item.id });
+    state.sunkenCases = opened;
+    result = { item, caseId: box.id };
+  } else if (action === "case_open") {
     const box = CASE_CATALOG.cases.find((x) => x.id === body.caseId);
     if (!box) return fail(400, "Unknown case");
     if (typeof body.requestId !== "string" || !/^[a-f0-9]{32}$/.test(body.requestId)) return fail(400, "Invalid opening request");
@@ -13933,6 +14216,7 @@ async function handleStackmarketBank(req, res) {
         const code = bucket2 ? fishingGear.consume(bucket2) : fishingGear.encode(null, current.line);
         const cast = { player: castName, seed: crypto2.randomBytes(4).readUInt32BE(0), startedAt: Date.now(), nonce: crypto2.randomBytes(12).toString("hex") };
         if (code) cast.gear = code;
+        fishingCases.stamp(cast, code ? fishingGear.decode(code) : null);
         if (bucket2) {
           bucket2.lastCast = { rid, cast };
           await saveStore(store);
@@ -13982,6 +14266,10 @@ async function handleStackmarketBank(req, res) {
       const isCalhoun = Boolean(calhoun && typeof calhoun.nonce === "string" && calhoun.nonce && calhoun.nonce === cast.nonce);
       if (isCalhoun && calhoun.playerId !== playerId) {
         send(res, 403, { ok: false, error: "Only the Stacker who caught the Calhoun can sell it" });
+        return;
+      }
+      if (cast.sunken !== void 0 && !isCalhoun) {
+        send(res, 409, { ok: false, error: "A Sunken Case can\u2019t be sold as a fish" });
         return;
       }
       if (isCalhoun) {

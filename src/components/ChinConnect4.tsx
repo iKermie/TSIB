@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react'
 import { agentIcon } from '../lib/assets'
 import { BANK_ROSTER, fetchSession, getRememberChoice } from '../stackmarketBank'
 import { RememberBrowser, SessionActions } from './RememberBrowser'
-import { Connect4Wheel } from './Connect4Wheel'
+import { Connect4Wheel, SPIN_LIMIT_TEXT } from './Connect4Wheel'
 import { Connect4PreviewTest } from './Connect4PreviewTest'
 import type { WheelState } from './Connect4Wheel'
 import './ChinConnect4.css'
@@ -17,9 +17,20 @@ type Game = {
   resigned: boolean
   line: [number, number][]
   posted?: boolean
+  spinCapped?: boolean
   token: string
 }
-type Entry = { player: string; wins: number; losses: number; draws: number; wheel?: number }
+type Entry = { player: string; wins: number; losses: number; draws: number; wheel?: number; winPct?: number }
+
+// Mirrors rankBoard in api_src/connect4-rules.js.
+const gamesOf = (e: Entry) => (Number(e.wins) || 0) + (Number(e.losses) || 0) + (Number(e.draws) || 0)
+const winPct = (e: Entry) => { const n = gamesOf(e); return n > 0 ? Math.round(((Number(e.wins) || 0) * 100) / n) : 0 }
+function rankBoard(list: Entry[]): Entry[] {
+  return list
+    .filter((e) => e && gamesOf(e) > 0)
+    .map((e) => ({ ...e, winPct: winPct(e) }))
+    .sort((a, b) => (b.winPct ?? 0) - (a.winPct ?? 0) || b.wins - a.wins || gamesOf(a) - gamesOf(b) || String(a.player).localeCompare(String(b.player)))
+}
 type Piece = { index: number; color: Color }
 
 const API = '/api/connect4'
@@ -91,7 +102,7 @@ export function ChinConnect4() {
 
   const updateEntries = useCallback((next: Entry[]) => {
     boardRequest.current++
-    setEntries(next)
+    setEntries(rankBoard(next))
     setBoardStatus('live')
   }, [])
 
@@ -101,7 +112,7 @@ export function ChinConnect4() {
       const data = await api()
       if (!Array.isArray(data.entries)) throw new Error('unavailable')
       if (mounted.current && request === boardRequest.current) {
-        setEntries(data.entries)
+        setEntries(rankBoard(data.entries))
         setBoardStatus('live')
       }
     } catch {
@@ -328,7 +339,7 @@ export function ChinConnect4() {
         <div>
           <div className="kicker">Chin's Profile Arcade · Chamber vs. Fade</div>
           <h2>STACK 4</h2>
-          <p className="c4-sub">Connect four agents in a row. Your side is picked at random each game, and Chamber always goes first. Beat the Bot to spin the OG reward wheel for 1,000–10,000 SC and a shot at 1,000,000.</p>
+          <p className="c4-sub">Connect four agents in a row. Your side is picked at random each game, and Chamber always goes first. Beat the Bot to spin the OG reward wheel for 1,000–10,000 SC and a shot at 1,000,000, up to 3 spins a day.</p>
         </div>
         <div className="c4-controls">
           {game && !game.result && playerHasMoved(game) && (
@@ -459,6 +470,7 @@ export function ChinConnect4() {
           {ended && game && (
             <div className="c4-after">
               {game.posted && <span role="status" data-testid="c4-posted">✓ Recorded for {player}.</span>}
+              {game.result === 'win' && game.spinCapped && <span className="c4-capped" role="status" data-testid="c4-capped">{SPIN_LIMIT_TEXT}</span>}
               <button type="button" className="c4-btn primary" disabled={busy}
                 onClick={requestNew} data-testid="c4-again">Play again</button>
             </div>
@@ -480,12 +492,12 @@ export function ChinConnect4() {
             </div>
             {entries.length > 0 ? (
               <table>
-                <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col">W</th><th scope="col">L</th><th scope="col">D</th>{showWheelSc && <th scope="col" title="Reward wheel winnings in StackCash">Wheel SC</th>}</tr></thead>
+                <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col">W</th><th scope="col">L</th><th scope="col" className="c4-pct-h" title="Wins out of all games played, draws included">Win %</th>{showWheelSc && <th scope="col" title="Reward wheel winnings in StackCash">Wheel SC</th>}</tr></thead>
                 <tbody>
                   {entries.map((e, i) => (
                     <tr key={e.player} className={player === e.player ? 'c4-me' : ''} data-player={e.player}>
                       <td>{i + 1}</td><td>{e.player}</td>
-                      <td className="c4-w">{e.wins}</td><td>{e.losses}</td><td>{e.draws}</td>{showWheelSc && <td className="c4-wheel-sc">{(e.wheel ?? 0).toLocaleString('en-US')}</td>}
+                      <td className="c4-w">{e.wins}</td><td>{e.losses}</td><td className="c4-pct" data-testid="c4-winpct">{e.winPct ?? winPct(e)}%</td>{showWheelSc && <td className="c4-wheel-sc">{(e.wheel ?? 0).toLocaleString('en-US')}</td>}
                     </tr>
                   ))}
                 </tbody>
@@ -494,7 +506,7 @@ export function ChinConnect4() {
               <p>{boardStatus === 'loading' ? 'Loading leaderboard…' : boardStatus === 'error' ? 'Leaderboard unavailable right now.' : 'No games posted yet. Be the first to face the Bot!'}</p>
             )}
             {boardStatus === 'error' && entries.length > 0 && <p>Could not refresh the leaderboard. Try again.</p>}
-            <p>Wins, losses, and draws against the Bot.</p>
+            <p>Ranked by Win % against the Bot. Draws count as games played.</p>
           </div>
           <Connect4Wheel key={player || 'guest'} wheel={player ? wheel : null} signedIn={!!player} locked={switching}
             fresh={!!game && game.result === 'win' && game.id === wheel?.next}

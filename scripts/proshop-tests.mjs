@@ -139,6 +139,16 @@ const fishCall = (j, body) => call(fishApi, j, body, { 'x-real-ip': '198.51.100.
 const post = (j, p, castToken) => fishCall(j, { action: 'submit_catch', castToken, player: p, caught: true, clean: false })
 const sell = (j, p, castToken) => act(j, p, 'sell_fish', { castToken })
 const S = fishApi.SPECIES, TW = fishApi.TIER_WEIGHTS
+// These checks are about fish, so keep every cast seed off the Sunken Case roll.
+{
+  const drops = req(path.join(tmp, 'api_src/fishing-cases.js'))
+  const real = crypto.randomBytes
+  crypto.randomBytes = (n, ...rest) => {
+    let b = real(n, ...rest)
+    while (n === 4 && drops.rollDrop(b.readUInt32BE(0), { lure: 'golden' })) b = real(n, ...rest)
+    return b
+  }
+}
 
 function baseline(seed) {
   let a = seed >>> 0
