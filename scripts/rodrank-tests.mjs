@@ -407,6 +407,78 @@ t('admin raise rod catches only raises to a floor, logs once, and is idempotent'
   assert.equal(board.data.rodRanks.norm.name, 'Bronze 1')
 })
 
+t('leaderboard renders server catch counts, starting credits, colored ranks and zero fallbacks', async () => {
+  const local = createRequire(path.join(root, 'package.json'))
+  const esbuild = local('esbuild')
+  const React = local('react')
+  const { renderToStaticMarkup } = local('react-dom/server')
+  const built = await esbuild.build({
+    entryPoints: [path.join(root, 'src/components/FishingLeaderboard.tsx')],
+    bundle: true, write: false, format: 'cjs', platform: 'node', jsx: 'automatic',
+    external: ['react', 'react-dom', 'react/jsx-runtime'], loader: { '.css': 'empty' }, logLevel: 'silent',
+  })
+  const Module = local('node:module')
+  const mod = new Module(path.join(root, 'fishing-leaderboard-test.cjs'))
+  mod.filename = path.join(root, 'fishing-leaderboard-test.cjs')
+  mod.paths = Module._nodeModulePaths(root)
+  mod._compile(built.outputFiles[0].text, mod.filename)
+  const Board = mod.exports.default
+
+  await mutateDisk((s) => {
+    s.rodRanks.players.kirsten = { base: 0, counted: [] }
+    s.rodRanks.players.mattio = { base: 1200, counted: ['test-private-nonce-1', 'test-private-nonce-2'] }
+    s.rodRanks.players.ryan = { base: 2220, counted: [] }
+    rods.raiseCatchFloor(s, 'norm', 90, new Date().toISOString(), 'test starting credit')
+  })
+  const doc = JSON.parse(drives['the-stack-flappy'].files[FFILE])
+  const players = ['Ryan', 'Mattio', 'Norm', 'Kirsten', 'Guest Guy']
+  doc.entries = players.map((player, i) => ({
+    id: 'board-' + i, player, fish: S[0].name, rarity: S[0].rarity,
+    weight: 100 - i, points: 100, clean: false, updatedAt: new Date().toISOString(),
+  }))
+  drives['the-stack-flappy'].files[FFILE] = JSON.stringify(doc)
+
+  process.env.VERCEL_ENV = 'preview'
+  try {
+    const snap = drives['the-stack-data'].files[BFILE]
+    const rev = drives['the-stack-data'].rev
+    advance(6000)
+    const res = await get(fishApi)
+    assert.equal(res.status, 200)
+    assert.equal(res.data.entries.length, players.length)
+    const render = (rodRanks) => renderToStaticMarkup(React.createElement(Board, {
+      board: res.data.entries, rodRanks, playerName: 'Norm',
+      colors: { [S[0].rarity]: '#ffffff' }, shortDate: () => 'Dec 29',
+    }))
+    const html = render(res.data.rodRanks)
+    for (const label of ['Player', 'Rod Rank', 'Fish Caught', 'Biggest Catch']) assert(html.includes(label), label)
+    const rows = html.split('<li ').slice(1)
+    assert.equal(rows.length, players.length)
+    const want = [['Ryan', 2220, 'Radiant'], ['Mattio', 1202, 'Ascendant 3'], ['Norm', 90, 'Silver 1'], ['Kirsten', 0, 'Iron 1'], ['Guest Guy', 0, 'Iron 1']]
+    want.forEach(([player, count, name], i) => {
+      const row = rows[i]
+      const rank = rods.rankView(count)
+      assert(row.includes('>' + player + '</b>'), row)
+      assert(row.includes('data-testid="fishing-board-caught" aria-label="' + count + ' fish caught">' + count.toLocaleString('en-US') + '</span>'), row)
+      assert(row.includes('<span>' + name + '</span>'), row)
+      assert(row.includes('--rr-a:' + rank.accent), row)
+      assert(row.includes('data-tier="' + rank.tier + '"'), row)
+      assert(row.includes((100 - i).toFixed(1) + ' lb'), row)
+    })
+    assert(rows[2].startsWith('class="place-3 mine"'))
+    const publicData = JSON.stringify(res.data)
+    for (const secret of ['test-private-nonce', 'secretsEnc', 'pinHash', '"cash"', '"accounts"']) assert(!publicData.includes(secret), secret)
+    const unavailable = render(null).split('<li ').slice(1)
+    assert.equal(unavailable.length, players.length)
+    for (const row of unavailable) assert(row.includes('Fish caught unavailable">—</span>'), row)
+    assert.equal(drives['the-stack-data'].files[BFILE], snap, 'leaderboard preview read does not write the bank')
+    assert.equal(drives['the-stack-data'].rev, rev)
+  } finally { process.env.VERCEL_ENV = 'production' }
+
+  const page = fs.readFileSync(path.join(root, 'src/components/StackFishing.tsx'), 'utf8')
+  assert(page.includes('<FishingLeaderboard board={board} rodRanks={rodRanks}'), 'fishing page uses the tested leaderboard')
+})
+
 T.setDriveSleepScale(0.01)
 let failed = 0
 for (const [name, fn] of tests) {

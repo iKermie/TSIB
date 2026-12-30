@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { BANK_ROSTER, fetchSession, getRememberChoice, SIGNED_OUT_EVENT } from '../stackmarketBank'
 import { FishingProShop, GearBadge, hasGear, loadGear, startGearedCast, type Boosted, type Gear } from './FishingProShop'
-import { RankBadge, RankUpPopup, RodRankPanel, isRodRank, rosterIdForName, type RodRank, type RodRankMap } from './RodRank'
+import { RankUpPopup, RodRankPanel, isRodRank, rosterIdForName, type RodRank, type RodRankMap } from './RodRank'
+import FishingLeaderboard from './FishingLeaderboard'
 import { RememberBrowser, SessionActions } from './RememberBrowser'
 import { SunkenCaseCard, drawSunkenCase, sunkenOf } from './SunkenCase'
 import { SunkenCasePreviewTest, forcedCaseArmed, takeForcedCase } from './SunkenCasePreviewTest'
@@ -2110,27 +2111,7 @@ export function StackFishing() {
             {board.length === 0 ? (
               <p className="muted">No catches posted yet — land the first one.</p>
             ) : (
-              <ol className="flappy-board-list sf-board-list">
-                {board.map((entry, i) => {
-                  const place = i + 1
-                  const mine = playerName && entry.player.toLowerCase() === playerName.toLowerCase()
-                  return (
-                    <li key={entry.id} className={'place-' + Math.min(place, 4) + (mine ? ' mine' : '')}>
-                      <span className="flappy-place">{place === 1 ? '♛' : ''}#{place}</span>
-                      <b className="sf-board-name">{entry.player}
-                      {(() => { const id = rosterIdForName(entry.player); const rk = id && rodRanks ? rodRanks[id] : null; return rk ? (
-                        <span className="rr-board-badge" style={{ ['--rr-a' as string]: rk.accent }} data-testid="fishing-board-rank" title={rk.name + ' rod · ' + rk.catches + ' fish'}>
-                          <RankBadge rank={rk} size={20} />{rk.name}
-                        </span>
-                      ) : null })()}
-                      </b>
-                      <strong>{entry.weight.toFixed(1)} lb</strong>
-                      <span className="flappy-tier" style={{ color: RARITY_COLOR[entry.rarity] }}>{entry.fish}</span>
-                      <span className="muted">{shortDate(entry.updatedAt)}</span>
-                    </li>
-                  )
-                })}
-              </ol>
+              <FishingLeaderboard board={board} rodRanks={rodRanks} playerName={playerName} colors={RARITY_COLOR} shortDate={shortDate} />
             )}
           </section>
 

@@ -34,5 +34,3 @@
 .rr-btn { margin-top: 16px; padding: 9px 26px; border-radius: 10px; border: 0; font-weight: 800; background: var(--rr-a); color: #0b0f15; cursor: pointer; }
 .rr-btn:disabled { opacity: .5; }
 @media (prefers-reduced-motion: reduce) { .rr-badge.radiant, .rr-card, .rr-up-badge, .rr-burst { animation: none; } }
-.sf-board-name { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
-.sf-board-list li strong { white-space: nowrap; }

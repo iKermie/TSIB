@@ -1,0 +1,112 @@
+/* Stack Fishing leaderboard: rank and total fish caught for every player. */
+.sf-board { container-type: inline-size; margin-top: 12px; min-width: 0; }
+.sf-board .sf-board-cols,
+.sf-board .flappy-board-list.sf-board-list > li {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 132px 48px 76px;
+  grid-template-areas:
+    "place player rank caught weight"
+    "place details rank caught weight";
+  column-gap: 8px;
+  row-gap: 4px;
+  align-items: center;
+  padding: 9px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  box-sizing: border-box;
+}
+.sf-board .sf-board-cols {
+  padding: 0 8px 7px;
+  border-color: transparent;
+  font-family: var(--condensed);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  line-height: 1.1;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.sf-board .sf-board-cols { grid-template-areas: "place player rank caught weight"; }
+.sf-board .flappy-board-list.sf-board-list { margin-top: 0; }
+.sf-board .flappy-place { grid-area: place; white-space: nowrap; }
+.sf-board .sf-board-player { display: contents; }
+.sf-board .sf-board-name { display: block; grid-area: player; align-self: end; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 1.2; }
+.sf-board .sf-board-details { grid-area: details; display: flex; align-items: center; flex-wrap: wrap; gap: 3px 6px; min-width: 0; }
+.sf-board .sf-board-details .flappy-tier { border: 0; padding: 0; font-size: 11px; line-height: 1.25; letter-spacing: .05em; overflow-wrap: anywhere; }
+.sf-board .sf-board-details .muted { font-size: 11px; }
+.sf-board .rr-board-badge {
+  grid-area: rank;
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 5px;
+  max-width: 100%;
+  padding: 4px 7px 4px 4px;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--rr-c) 55%, transparent);
+  border-radius: 8px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--rr-c) 22%, #0e131b), color-mix(in srgb, var(--rr-c) 7%, #0e131b));
+  color: var(--rr-a);
+  font-family: var(--condensed);
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+.sf-board .sf-board-unknown { grid-area: rank; color: var(--muted); }
+.sf-board .sf-board-caught { grid-area: caught; text-align: center; font-family: var(--display); font-size: 21px; line-height: 1; font-variant-numeric: tabular-nums; color: #f3f4f6; overflow-wrap: anywhere; }
+.sf-board .sf-board-weight { grid-area: weight; white-space: nowrap; text-align: right; }
+.sf-board .sf-board-cols .sf-col-place { grid-area: place; }
+.sf-board .sf-board-cols .sf-col-player { grid-area: player; }
+.sf-board .sf-board-cols .sf-col-rank { grid-area: rank; }
+.sf-board .sf-board-cols .sf-col-caught { grid-area: caught; text-align: center; }
+.sf-board .sf-board-cols .sf-col-weight { grid-area: weight; text-align: right; }
+.sf-board .sf-board-mobile { display: none; }
+
+@container (min-width: 620px) {
+  .sf-board .sf-board-cols,
+  .sf-board .flappy-board-list.sf-board-list > li {
+    grid-template-columns: 46px minmax(0, 1fr) 160px 80px 100px;
+    column-gap: 12px;
+  }
+}
+
+@container (max-width: 409px) {
+  .sf-board .sf-board-cols,
+  .sf-board .flappy-board-list.sf-board-list > li {
+    grid-template-columns: 31px minmax(0, 1fr) 48px 72px;
+    grid-template-areas:
+      "place player caught weight"
+      "place rank caught weight";
+    column-gap: 6px;
+    row-gap: 5px;
+    padding: 9px 6px;
+  }
+  .sf-board .sf-board-cols { grid-template-areas: "place player caught weight"; padding: 0 6px 7px; }
+  .sf-board .sf-board-name, .sf-board .flappy-place { align-self: center; }
+  .sf-board .sf-board-details, .sf-board .sf-board-cols .sf-col-rank { display: none; }
+  .sf-board .sf-board-mobile { display: inline; }
+  .sf-board .sf-board-weight { font-size: 20px; }
+  .sf-board .rr-board-badge { font-size: 14px; padding: 2px 7px 2px 3px; }
+  .sf-board .rr-board-badge .rr-badge { width: 25px; height: 25px; }
+}
+
+@media (max-width: 520px) {
+  .sf-board .sf-board-cols,
+  .sf-board .flappy-board-list.sf-board-list > li {
+    grid-template-columns: 31px minmax(0, 1fr) 48px 72px;
+    grid-template-areas:
+      "place player caught weight"
+      "place rank caught weight";
+    column-gap: 6px;
+    row-gap: 5px;
+    padding: 9px 6px;
+  }
+  .sf-board .sf-board-cols { grid-template-areas: "place player caught weight"; padding: 0 6px 7px; }
+  .sf-board .sf-board-name, .sf-board .flappy-place { align-self: center; }
+  .sf-board .sf-board-details, .sf-board .sf-board-cols .sf-col-rank { display: none; }
+  .sf-board .sf-board-mobile { display: inline; }
+  .sf-board .sf-board-weight { font-size: 20px; }
+  .sf-board .rr-board-badge { font-size: 14px; padding: 2px 7px 2px 3px; }
+  .sf-board .rr-board-badge .rr-badge { width: 25px; height: 25px; }
+}
