@@ -5240,6 +5240,317 @@ var require_dist2 = __commonJS({
   }
 });
 
+// api_src/rod-ranks.js
+var require_rod_ranks = __commonJS({
+  "api_src/rod-ranks.js"(exports2, module2) {
+    "use strict";
+    var TIERS = [
+      { tier: "iron", name: "Iron", per: 10, color: "#7d8471", accent: "#b9bfae" },
+      { tier: "bronze", name: "Bronze", per: 20, color: "#a9713f", accent: "#e0a86a" },
+      { tier: "silver", name: "Silver", per: 35, color: "#a9b4bf", accent: "#e6edf3" },
+      { tier: "gold", name: "Gold", per: 50, color: "#d9a928", accent: "#ffe08a" },
+      { tier: "platinum", name: "Platinum", per: 75, color: "#3fb6c4", accent: "#9ff0f7" },
+      { tier: "diamond", name: "Diamond", per: 100, color: "#b388ff", accent: "#e0ccff" },
+      { tier: "ascendant", name: "Ascendant", per: 150, color: "#2fbf71", accent: "#8ff0b8" },
+      { tier: "immortal", name: "Immortal", per: 200, color: "#c9364f", accent: "#ff8aa0" },
+      { tier: "radiant", name: "Radiant", per: 0, color: "#fff1b8", accent: "#fffbe6" }
+    ];
+    var RADIANT_STEP = 500;
+    var RANKS = [];
+    {
+      let min = 0;
+      for (let t = 0; t < TIERS.length - 1; t++) {
+        for (let d = 1; d <= 3; d++) {
+          RANKS.push({ index: RANKS.length, tier: TIERS[t].tier, tierName: TIERS[t].name, division: d, name: TIERS[t].name + " " + d, min, color: TIERS[t].color, accent: TIERS[t].accent });
+          const last = t === TIERS.length - 2 && d === 3;
+          min += last ? RADIANT_STEP : TIERS[t].per;
+        }
+      }
+      const r = TIERS[TIERS.length - 1];
+      RANKS.push({ index: RANKS.length, tier: r.tier, tierName: r.name, division: 0, name: r.name, min, color: r.color, accent: r.accent });
+    }
+    var PERKS = RANKS.map((rk) => {
+      const i = rk.index;
+      const radiant = i === RANKS.length - 1;
+      const steps = Math.min(i, 23);
+      return {
+        weightMul: round3(1 + steps * 4e-3 + (radiant ? 0.028 : 0)),
+        ceiling: round3(steps * 0.01 + (radiant ? 0.07 : 0)),
+        rareShift: round3(steps * 2e-3 + (radiant ? 0.014 : 0)),
+        reelLoss: round3(1 - (steps * 0.015 + (radiant ? 0.155 : 0))),
+        noSnapRare: radiant
+      };
+    });
+    function round3(n) {
+      return Math.round(n * 1e3) / 1e3;
+    }
+    var RARE_PLUS_CAP = 0.7;
+    var MAX_WEIGHT = 500;
+    var MAX_COUNTED = 400;
+    var ROSTER = [
+      ["kermie", "Kermie"],
+      ["mattio", "Mattio"],
+      ["chin", "Chin"],
+      ["ian", "Ian"],
+      ["coach-sully", "Coach Sully"],
+      ["ryan", "Ryan"],
+      ["norm", "Norm"],
+      ["kirsten", "Kirsten"],
+      ["doof", "Doof"],
+      ["izzi", "Izzi"]
+    ];
+    var keyOf2 = (s) => String(s || "").normalize("NFKC").trim().toLowerCase();
+    function rosterIdByName(name) {
+      const k = keyOf2(name);
+      const row = ROSTER.find(([, n]) => n.toLowerCase() === k);
+      return row ? row[0] : null;
+    }
+    function rosterName(id) {
+      const row = ROSTER.find(([i]) => i === id);
+      return row ? row[1] : null;
+    }
+    function cleanCount(n) {
+      return Number.isInteger(n) && n > 0 ? n : 0;
+    }
+    function rankIndexFor(catches) {
+      const n = cleanCount(catches);
+      let idx = 0;
+      for (let i = 0; i < RANKS.length; i++) if (n >= RANKS[i].min) idx = i;
+      return idx;
+    }
+    function rankView(catches) {
+      const n = cleanCount(catches);
+      const i = rankIndexFor(n);
+      const rk = RANKS[i];
+      const next = i + 1 < RANKS.length ? RANKS[i + 1] : null;
+      const p = PERKS[i];
+      return {
+        catches: n,
+        index: i,
+        tier: rk.tier,
+        division: rk.division,
+        name: rk.name,
+        color: rk.color,
+        accent: rk.accent,
+        rankStart: rk.min,
+        next: next ? next.name : null,
+        nextAt: next ? next.min : null,
+        progress: next ? n - rk.min : null,
+        needed: next ? next.min - rk.min : null,
+        toNext: next ? next.min - n : 0,
+        maxed: !next,
+        perks: { weightMul: p.weightMul, ceiling: p.ceiling, rareShift: p.rareShift, reelLoss: p.reelLoss, noSnapRare: p.noSnapRare }
+      };
+    }
+    function perksFor(index) {
+      return Number.isInteger(index) && index >= 0 && index < PERKS.length ? PERKS[index] : PERKS[0];
+    }
+    function shiftedTiers(baseTiers, index) {
+      const p = perksFor(index);
+      const t = baseTiers.slice();
+      if (p.rareShift > 0) {
+        const low = t[0] + t[1];
+        const move = low * p.rareShift;
+        const high = t[2] + t[3] + t[4] + t[5];
+        t[0] -= move * (t[0] / low);
+        t[1] -= move * (t[1] / low);
+        for (let i = 2; i < 6; i++) t[i] += move * (t[i] / high);
+      }
+      const total = t.reduce((a, b) => a + b, 0);
+      const rare = t[2] + t[3] + t[4] + t[5];
+      if (rare / total > RARE_PLUS_CAP) {
+        const lowSum = t[0] + t[1];
+        const wantLow = rare * (1 - RARE_PLUS_CAP) / RARE_PLUS_CAP;
+        const k = wantLow / lowSum;
+        t[0] *= k;
+        t[1] *= k;
+      }
+      return t;
+    }
+    function rarePlusChance(tiers) {
+      const total = tiers.reduce((a, b) => a + b, 0);
+      return (tiers[2] + tiers[3] + tiers[4] + tiers[5]) / total;
+    }
+    function ledgerOf(state) {
+      const r = state.rodRanks;
+      return r && typeof r === "object" && !Array.isArray(r) ? r : null;
+    }
+    function historyCounts(state, fishingDoc) {
+      const seen = /* @__PURE__ */ new Map();
+      const sales = Array.isArray(state && state.fishSales) ? state.fishSales : [];
+      for (const row of sales) {
+        if (!row || typeof row.id !== "string" || typeof row.playerId !== "string") continue;
+        if (!rosterName(row.playerId)) continue;
+        if (row.fish === "Calhoun" || /^Sunken /.test(String(row.fish || ""))) {
+          if (/^Sunken /.test(String(row.fish || ""))) continue;
+        }
+        if (!seen.has(row.id)) seen.set(row.id, row.playerId);
+      }
+      const used = fishingDoc && Array.isArray(fishingDoc.usedCasts) ? fishingDoc.usedCasts : [];
+      for (const row of used) {
+        if (!row || typeof row.id !== "string" || typeof row.player !== "string") continue;
+        const pid = rosterIdByName(row.player);
+        if (!pid) continue;
+        if (!seen.has(row.id)) seen.set(row.id, pid);
+      }
+      const counts = {};
+      for (const [id] of ROSTER) counts[id] = 0;
+      for (const pid of seen.values()) counts[pid] += 1;
+      return { counts, ids: seen };
+    }
+    function seedLedger(state, fishingDoc, now) {
+      if (ledgerOf(state) && state.rodRanks.seededAt) return false;
+      const { counts, ids } = historyCounts(state, fishingDoc);
+      const players = {};
+      for (const [id] of ROSTER) players[id] = { base: counts[id] || 0, counted: [] };
+      state.rodRanks = { version: 1, seededAt: now, players };
+      const seeded = [];
+      for (const [nonce] of ids) seeded.push(nonce);
+      state.rodRanks.seeded = seeded.slice(-2e3);
+      return true;
+    }
+    function playerRow(state, playerId) {
+      const led = ledgerOf(state);
+      if (!led || !led.players || typeof led.players !== "object") return null;
+      const row = led.players[playerId];
+      return row && typeof row === "object" ? row : null;
+    }
+    function catchesOf(state, playerId) {
+      const row = playerRow(state, playerId);
+      if (!row) return 0;
+      return cleanCount(row.base) + (Array.isArray(row.counted) ? row.counted.length : 0);
+    }
+    function recordCatch(state, playerId, nonce) {
+      const led = ledgerOf(state);
+      if (!led || !rosterName(playerId) || typeof nonce !== "string" || !nonce) return { counted: false };
+      if (!led.players || typeof led.players !== "object") led.players = {};
+      let row = playerRow(state, playerId);
+      if (!row) {
+        row = { base: 0, counted: [] };
+        led.players[playerId] = row;
+      }
+      if (!Array.isArray(row.counted)) row.counted = [];
+      const before = catchesOf(state, playerId);
+      if (Array.isArray(led.seeded) && led.seeded.includes(nonce)) return { counted: false, before, after: before };
+      for (const id of Object.keys(led.players)) {
+        const other = led.players[id];
+        if (other && Array.isArray(other.counted) && other.counted.includes(nonce)) return { counted: false, before, after: before };
+      }
+      row.counted.push(nonce);
+      if (row.counted.length > MAX_COUNTED) {
+        const drop = row.counted.length - MAX_COUNTED;
+        row.counted = row.counted.slice(drop);
+        row.base = cleanCount(row.base) + drop;
+      }
+      return { counted: true, before, after: before + 1 };
+    }
+    function allRanks(state) {
+      const out = {};
+      for (const [id, name] of ROSTER) out[id] = { player: name, ...rankView(catchesOf(state, id)) };
+      return out;
+    }
+    var LINE_PRICES = { braided: 2e3, titanium: 7500 };
+    function lineRefundPlan(state) {
+      const gear = state && state.fishingGear && typeof state.fishingGear === "object" ? state.fishingGear : {};
+      const plan = [];
+      for (const [pid] of ROSTER) {
+        const g = gear[pid];
+        if (!g || typeof g !== "object") continue;
+        const owned = /* @__PURE__ */ new Set();
+        if (Array.isArray(g.lines)) {
+          for (const l of g.lines) if (LINE_PRICES[l]) owned.add(l);
+        }
+        const paid = {};
+        if (Array.isArray(g.purchases)) for (const p of g.purchases) {
+          if (p && LINE_PRICES[p.itemId]) {
+            owned.add(p.itemId);
+            paid[p.itemId] = Number.isFinite(p.price) && p.price > 0 ? Math.round(p.price) : LINE_PRICES[p.itemId];
+          }
+        }
+        for (const l of ["braided", "titanium"]) {
+          if (owned.has(l)) plan.push({ playerId: pid, itemId: l, amount: paid[l] || LINE_PRICES[l] });
+        }
+      }
+      return plan;
+    }
+    function applyLineRefund(state, now) {
+      if (state.rodLineRefund && state.rodLineRefund.done) return { applied: false, refunds: state.rodLineRefund.refunds || [] };
+      const plan = lineRefundPlan(state);
+      const refunds = [];
+      for (const r of plan) {
+        const acct = state.accounts && state.accounts[r.playerId];
+        if (!acct || typeof acct.cash !== "number" || !Number.isFinite(acct.cash)) continue;
+        acct.cash = Math.round(acct.cash) + r.amount;
+        acct.updatedAt = now;
+        refunds.push({ ...r, balance: acct.cash });
+      }
+      const gear = state.fishingGear && typeof state.fishingGear === "object" ? state.fishingGear : {};
+      for (const pid of Object.keys(gear)) {
+        const g = gear[pid];
+        if (!g || typeof g !== "object") continue;
+        g.lines = [];
+        g.line = null;
+      }
+      state.rodLineRefund = { done: true, at: now, refunds };
+      return { applied: true, refunds };
+    }
+    function raiseCatchFloor(state, playerId, floor, now, reason) {
+      if (!rosterName(playerId)) return { ok: false, error: "Unknown player" };
+      if (!Number.isInteger(floor) || floor < 0 || floor > 1e5) return { ok: false, error: "floor must be an integer from 0 to 100000" };
+      const led = ledgerOf(state);
+      if (!led || !led.seededAt) return { ok: false, error: "Rod ranks are not seeded yet" };
+      if (!led.players || typeof led.players !== "object" || Array.isArray(led.players)) led.players = {};
+      let row = playerRow(state, playerId);
+      if (!row) {
+        row = { base: 0, counted: [] };
+        led.players[playerId] = row;
+      }
+      const before = catchesOf(state, playerId);
+      if (before >= floor) return { ok: true, raised: false, before, after: before, rank: rankView(before) };
+      const base = Number.isInteger(row.base) ? row.base : 0;
+      row.base = base + (floor - before);
+      const after = catchesOf(state, playerId);
+      if (!Array.isArray(led.credits)) led.credits = [];
+      led.credits.push({
+        playerId,
+        floor,
+        before,
+        after,
+        added: after - before,
+        at: now,
+        reason: typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 160) : "starting catch credit"
+      });
+      if (led.credits.length > 200) led.credits = led.credits.slice(-200);
+      return { ok: true, raised: true, before, after, rank: rankView(after) };
+    }
+    module2.exports = {
+      TIERS,
+      RANKS,
+      PERKS,
+      RARE_PLUS_CAP,
+      MAX_WEIGHT,
+      RADIANT_STEP,
+      LINE_PRICES,
+      rankIndexFor,
+      rankView,
+      perksFor,
+      shiftedTiers,
+      rarePlusChance,
+      rosterIdByName,
+      rosterName,
+      ledgerOf,
+      historyCounts,
+      seedLedger,
+      catchesOf,
+      recordCatch,
+      allRanks,
+      lineRefundPlan,
+      applyLineRefund,
+      raiseCatchFloor
+    };
+  }
+});
+
 // api_src/fishing-gear.js
 var require_fishing_gear = __commonJS({
   "api_src/fishing-gear.js"(exports2, module2) {
@@ -5252,6 +5563,7 @@ var require_fishing_gear = __commonJS({
       braided: { id: "braided", name: "Braided", price: 2e3, ceiling: 0.2 },
       titanium: { id: "titanium", name: "Titanium", price: 7500, ceiling: 0.4 }
     };
+    var rodRanks2 = require_rod_ranks();
     var MAX_WEIGHT = 500;
     var MAX_PACKS = 10;
     var MAX_PURCHASES = 60;
@@ -5268,22 +5580,35 @@ var require_fishing_gear = __commonJS({
         return ((t ^ t >>> 14) >>> 0) / 4294967296;
       };
     }
-    function encode(lure, line) {
-      const code = (isLure(lure) ? lure : "") + ":" + (isLine(line) ? line : "");
-      return code === ":" ? "" : code;
+    var ROD_RE = /^r([1-9]|1[0-9]|2[0-4])$/;
+    function encode(lure, line, rod) {
+      const base = (isLure(lure) ? lure : "") + ":" + (isLine(line) ? line : "");
+      const r = Number.isInteger(rod) && rod > 0 && rod < rodRanks2.RANKS.length ? rod : 0;
+      if (base === ":" && !r) return "";
+      return r ? base + ":r" + r : base;
     }
     function decode(code) {
       if (typeof code !== "string" || code.length > 32) return null;
       const parts = code.split(":");
-      if (parts.length !== 2) return null;
+      if (parts.length !== 2 && parts.length !== 3) return null;
       const [lure, line] = parts;
-      if (lure && !isLure(lure) || line && !isLine(line) || !lure && !line) return null;
-      return { lure: lure || null, line: line || null };
+      if (lure && !isLure(lure) || line && !isLine(line)) return null;
+      let rod = 0;
+      if (parts.length === 3) {
+        const m = ROD_RE.exec(parts[2]);
+        if (!m) return null;
+        rod = Number(m[1]);
+      }
+      if (!lure && !line && !rod) return null;
+      return { lure: lure || null, line: line || null, rod };
     }
     function rollBoosted(seed, speciesList, baseTiers, gear) {
       const lure = gear.lure ? LURES[gear.lure] : null;
       const line = gear.line ? LINES[gear.line] : null;
-      const tiers = lure && lure.tiers || baseTiers;
+      const rod = Number.isInteger(gear.rod) && gear.rod > 0 ? gear.rod : 0;
+      const perk = rodRanks2.perksFor(rod);
+      const lureTiers = lure && lure.tiers || baseTiers;
+      const tiers = rod ? rodRanks2.shiftedTiers(lureTiers, rod) : lureTiers;
       const rand = rng(seed);
       const total = tiers.reduce((a, b) => a + b, 0);
       let pick = rand() * total;
@@ -5298,8 +5623,8 @@ var require_fishing_gear = __commonJS({
       }
       const pool = speciesList.filter((s) => s.tier === tier);
       const species = pool[Math.floor(rand() * pool.length) % pool.length];
-      const span = (species.wMax - species.wMin) * (1 + (line ? line.ceiling : 0));
-      const raw = (species.wMin + rand() * span) * (lure ? lure.weightMul : 1);
+      const span = (species.wMax - species.wMin) * (1 + (line ? line.ceiling : 0) + (rod ? perk.ceiling : 0));
+      const raw = (species.wMin + rand() * span) * (lure ? lure.weightMul : 1) * (rod ? perk.weightMul : 1);
       const weight = Math.min(MAX_WEIGHT, Math.round(raw * 10) / 10);
       return { species, weight };
     }
@@ -5331,7 +5656,8 @@ var require_fishing_gear = __commonJS({
     }
     function buy(g, account, itemId, requestId, now) {
       if (typeof requestId !== "string" || !RID.test(requestId)) return { status: 400, error: "Invalid purchase request" };
-      const item = isLure(itemId) ? LURES[itemId] : isLine(itemId) ? LINES[itemId] : null;
+      if (isLine(itemId)) return { status: 400, error: "Lines are retired \u2014 rod ranks upgrade your rod as you catch fish" };
+      const item = isLure(itemId) ? LURES[itemId] : null;
       if (!item) return { status: 400, error: "Unknown item" };
       const prev = g.purchases.find((p) => p && p.requestId === requestId);
       if (prev) {
@@ -5559,12 +5885,14 @@ var crypto2 = require("node:crypto");
 var { getVercelOidcToken: getVercelOidcToken2 } = require_dist2();
 var fishingGear = require_fishing_gear();
 var fishingCases = require_fishing_cases();
+var rodRanks = require_rod_ranks();
 var MAX_ENTRIES = 50;
 var MAX_BODY_BYTES = 8 * 1024;
 var CAST_TOKEN_MAX_AGE_MS = 20 * 60 * 1e3;
 var CAST_MIN_ELAPSED_MS = 2500;
 var SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1e3;
 var MAX_USED_CASTS = 5e3;
+var SESSION_COOKIE_NAME = "stack_bank_session";
 var ALLOWED_ORIGINS = /* @__PURE__ */ new Set(["https://thestackisback.com", "https://www.thestackisback.com"]);
 var BANK_ROSTER = [
   { id: "kermie", name: "Kermie" },
@@ -5676,6 +6004,11 @@ function signingKeys() {
   if (!val) throw new Error("STACK_SIGNING_SECRET is not set");
   return [val];
 }
+function encryptionKeys() {
+  const val = process.env.STACK_ENCRYPTION_SECRET;
+  if (!val) throw new Error("STACK_ENCRYPTION_SECRET is not set");
+  return [val];
+}
 function b64url(buf) {
   return Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
@@ -5742,6 +6075,23 @@ function originAllowed(req) {
     }
   }
   return false;
+}
+function cookieValue(req, name) {
+  const raw = headerValue(req, "cookie");
+  if (typeof raw !== "string" || !raw) return "";
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    if (part.slice(0, idx).trim() === name) {
+      const val = part.slice(idx + 1).trim();
+      try {
+        return decodeURIComponent(val);
+      } catch {
+        return val;
+      }
+    }
+  }
+  return "";
 }
 function clientIp(req) {
   const pick = (name) => {
@@ -5893,7 +6243,149 @@ async function updateDoc(mutate) {
   }
   throw new StorageUnavailable("Drive busy, try again");
 }
+function secretsKey(material) {
+  return crypto2.createHash("sha256").update("stackmarket-secrets-v1:" + material).digest();
+}
+function decryptBankSecrets(parsed) {
+  if (parsed && parsed.secrets && typeof parsed.secrets === "object") return parsed.secrets;
+  const enc = parsed && parsed.secretsEnc;
+  if (!enc) return {};
+  for (const material of encryptionKeys()) {
+    try {
+      const decipher = crypto2.createDecipheriv("aes-256-gcm", secretsKey(material), Buffer.from(enc.iv, "base64"));
+      decipher.setAuthTag(Buffer.from(enc.tag, "base64"));
+      const plain = Buffer.concat([decipher.update(Buffer.from(enc.data, "base64")), decipher.final()]).toString("utf8");
+      return JSON.parse(plain);
+    } catch {
+    }
+  }
+  throw new StorageUnavailable("Bank secrets unreadable");
+}
 var bankSessions = require_bank_sessions();
+function parseSession(token) {
+  if (typeof token !== "string" || !token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const payload = fromB64url(parts[0]).toString("utf8");
+  const bits = payload.split(".");
+  if (bits.length !== 3) return null;
+  const [pid, nonce, issued] = bits;
+  const player = BANK_ROSTER.find((row) => row.id === pid);
+  const issuedAt = Number(issued);
+  if (!player || !nonce || !Number.isFinite(issuedAt) || Date.now() - issuedAt > SESSION_TTL_MS) return null;
+  let ok = false;
+  for (const material of signingKeys()) {
+    const sig = b64url(crypto2.createHmac("sha256", "stackmarket-session-v1:" + material).update(payload).digest());
+    if (safeEqual(sig, parts[1])) ok = true;
+  }
+  return ok ? { playerId: pid, player: player.name, nonce } : null;
+}
+async function authenticatedPlayer(req) {
+  const session = parseSession(cookieValue(req, SESSION_COOKIE_NAME));
+  if (!session) return null;
+  const r = await driveReadFresh(BANK_DRIVE, BANK_FILE);
+  if (r.status !== 200) throw new StorageUnavailable("Bank file missing");
+  let parsed;
+  try {
+    parsed = JSON.parse(r.text);
+  } catch {
+    throw new StorageUnavailable("Bank file unreadable");
+  }
+  const secrets = decryptBankSecrets(parsed);
+  const secret = secrets[session.playerId];
+  if (!bankSessions.valid(secret, parsed && parsed.state, session.playerId, session.nonce)) return null;
+  return { playerId: session.playerId, player: session.player };
+}
+async function bankBatchWrite(text, revision) {
+  const res = await fetch(driveUrl(BANK_DRIVE, "batch"), {
+    method: "POST",
+    headers: { ...await driveAuth(), "Content-Type": "application/json" },
+    body: JSON.stringify({ ops: [{ op: "write", path: BANK_FILE, content: Buffer.from(text).toString("base64") }], ifRevision: revision, flush: true })
+  });
+  if (res.status === 409 || res.status === 429) {
+    try {
+      await res.text();
+    } catch {
+    }
+    try {
+      await driveFlush(BANK_DRIVE);
+    } catch {
+    }
+    return false;
+  }
+  if (!res.ok) {
+    try {
+      await res.text();
+    } catch {
+    }
+    throw new StorageUnavailable("Bank write failed: " + res.status);
+  }
+  return true;
+}
+async function readBankDoc(fresh) {
+  const r = fresh ? await driveReadFresh(BANK_DRIVE, BANK_FILE) : await driveRead(BANK_DRIVE, BANK_FILE);
+  if (r.status !== 200) throw new StorageUnavailable("Bank file missing");
+  let parsed;
+  try {
+    parsed = JSON.parse(r.text);
+  } catch {
+    throw new StorageUnavailable("Bank file unreadable");
+  }
+  if (!parsed || typeof parsed !== "object" || !parsed.state || typeof parsed.state !== "object") throw new StorageUnavailable("Bank file unreadable");
+  return { parsed, revision: r.revision };
+}
+function ranksFromBank(state, fishingDoc) {
+  if (rodRanks.ledgerOf(state) && state.rodRanks.seededAt) return rodRanks.allRanks(state);
+  const { counts } = rodRanks.historyCounts(state, fishingDoc);
+  const out = {};
+  for (const row of BANK_ROSTER) out[row.id] = { player: row.name, ...rodRanks.rankView(counts[row.id] || 0) };
+  return out;
+}
+async function publicRodRanks(fishingDoc) {
+  try {
+    const { parsed } = await readBankDoc(false);
+    return ranksFromBank(parsed.state, fishingDoc);
+  } catch {
+    return null;
+  }
+}
+async function creditLandedFish(req, cast) {
+  if (process.env.VERCEL_ENV !== "production") return null;
+  if (cast.sunken !== void 0) return null;
+  const who = await authenticatedPlayer(req);
+  if (!who) return null;
+  const castOwner = rodRanks.rosterIdByName(cleanName(cast.player) || "");
+  if (castOwner !== who.playerId) return null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const { parsed, revision } = await readBankDoc(true);
+    const state = parsed.state;
+    let changed = false;
+    if (!(rodRanks.ledgerOf(state) && state.rodRanks.seededAt)) {
+      let doc = null;
+      try {
+        doc = (await loadDoc(true)).doc;
+      } catch {
+        doc = null;
+      }
+      changed = rodRanks.seedLedger(state, doc, (/* @__PURE__ */ new Date()).toISOString()) || changed;
+    }
+    const beforeIdx = rodRanks.rankIndexFor(rodRanks.catchesOf(state, who.playerId));
+    const res = rodRanks.recordCatch(state, who.playerId, cast.nonce);
+    changed = changed || res.counted;
+    const view = rodRanks.rankView(rodRanks.catchesOf(state, who.playerId));
+    if (changed) {
+      const version = (Number(parsed.bankVersion) || 0) + 1;
+      const text = JSON.stringify({ ...parsed, state, bankVersion: version });
+      const ok = await bankBatchWrite(text, revision);
+      if (!ok) {
+        await driveSleep(80 + Math.floor(Math.random() * 160));
+        continue;
+      }
+    }
+    return { playerId: who.playerId, counted: Boolean(res.counted), rank: view, rankedUp: Boolean(res.counted) && view.index > beforeIdx, previous: rodRanks.RANKS[beforeIdx].name };
+  }
+  throw new StorageUnavailable("Bank busy");
+}
 var GET_CACHE_MS = 5e3;
 var GET_LIMIT = 120;
 var GET_WINDOW_MS = 60 * 1e3;
@@ -5985,6 +6477,8 @@ module.exports = async function handler(req, res) {
       if (!body2) {
         const loaded = await loadDoc(false);
         body2 = { ok: true, entries: normalize(loaded.entries) };
+        const ranks = await publicRodRanks(loaded.doc);
+        if (ranks) body2.rodRanks = ranks;
         getCache = { at: Date.now(), body: body2 };
       }
       res.setHeader("Cache-Control", "no-store, max-age=0");
@@ -6099,7 +6593,13 @@ module.exports = async function handler(req, res) {
         const next = { ...c, armed: false, nonce: cast2.nonce, caughtAt: (/* @__PURE__ */ new Date()).toISOString() };
         return { write: withDoc(loaded, { entries: loaded.entries, usedCasts: loaded.usedCasts, calhoun: next }), status: 200, body: { ok: true, ...calhounBody() } };
       });
-      send(res, outcome.status, outcome.body);
+      let rod = null;
+      try {
+        rod = await creditLandedFish(req, cast2);
+      } catch (err) {
+        console.error("rod rank credit failed:", err && err.message);
+      }
+      send(res, outcome.status, rod ? { ...outcome.body, rod } : outcome.body);
       return;
     }
     if (action === "release_case") {

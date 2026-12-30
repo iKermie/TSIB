@@ -9,7 +9,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "pretest": "node scripts/optimize-recap-covers.mjs",
-    "test": "node scripts/regression.mjs && node scripts/security-tests.mjs && node scripts/wager-tests.mjs && node scripts/filter-tests.mjs && node scripts/arcade-tests.mjs && node scripts/clump-daily-tests.mjs && node scripts/proshop-tests.mjs && node scripts/fishcase-tests.mjs && node scripts/verify-mobile-overflow.mjs",
+    "test": "node scripts/regression.mjs && node scripts/security-tests.mjs && node scripts/wager-tests.mjs && node scripts/filter-tests.mjs && node scripts/arcade-tests.mjs && node scripts/clump-daily-tests.mjs && node scripts/proshop-tests.mjs && node scripts/fishcase-tests.mjs && node scripts/stackcade-tests.mjs && node scripts/verify-mobile-overflow.mjs && node scripts/rodrank-tests.mjs && node scripts/launchbonus-tests.mjs",
     "test:regression": "node scripts/regression.mjs",
     "test:overflow": "node scripts/verify-mobile-overflow.mjs"
   },

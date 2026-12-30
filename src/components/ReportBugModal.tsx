@@ -13,6 +13,7 @@ export function tabLabel(view: string) {
   if (view === 'maps') return 'Maps & Duos'
   if (view === 'market') return 'StackMarket'
   if (view === 'cases') return 'Cases'
+  if (view === 'stackcade') return 'Stackcade'
   if (view === 'player') return 'Player Profile'
   return 'Home'
 }

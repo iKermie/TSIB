@@ -16,6 +16,7 @@ import { Matches } from './views/Matches'
 import { MapsDuos } from './views/MapsDuos'
 import { Market } from './views/Market'
 import { Cases } from './views/Cases'
+import { Stackcade, canonicalStackcadeSlug } from './views/Stackcade'
 import { PlayerPage } from './views/PlayerPage'
 import { LoadoutView } from './views/LoadoutView'
 import { GuestPlayerPage, isGuestPageName } from './views/GuestPlayerPage'
@@ -31,7 +32,7 @@ function RefreshButton() {
     try {
       navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {})
     } catch {
-      // ignore: reload below still pulls the latest deploy
+      // ignore
     }
     window.location.reload()
   }
@@ -54,45 +55,54 @@ function RefreshButton() {
 
 const TABS = [
   { id: 'home', label: 'Command' },
-  { id: 'stats', label: 'Stats' },
+  { id: 'stats', label: 'Stats', hasDropdown: true },
   { id: 'roster', label: 'Roster' },
   { id: 'rankings', label: 'Power Rankings' },
-  { id: 'matches', label: 'Matches' },
-  { id: 'weekend-recaps', label: 'Recaps' },
-  { id: 'maps', label: 'Maps & Duos' },
+  { id: 'stackcade', label: 'Stackcade' },
   { id: 'market', label: 'StackMarket' },
   { id: 'cases', label: 'Cases' },
 ] as const
 
-// Standalone game pages are retired: games live only on player profiles.
-// Old Flappy Phoenix links open Coach Sully's profile; old Neon Rocket links open Ian's profile.
-const FLAPPY_OLD_PATHS = new Set(['/flappy', '/flappy-phoenix', '/coin-flip', '/games', '/games/flappy', '/games/coin-flip'])
-const NEON_OLD_PATHS = new Set(['/neon', '/neon-rocket'])
-const FLAPPY_OLD_HASHES = new Set(['flappy', 'flappy-phoenix', 'coin-flip', 'games'])
-const NEON_OLD_HASHES = new Set(['neon', 'neon-rocket'])
-// Views that live on their own clean path instead of a hash route.
-const PATH_VIEWS = new Set(['/weekend-recaps'])
+const STATS_SUB_OPTIONS = [
+  { id: 'matches', label: 'Matches', desc: 'Full match log & scoreboards' },
+  { id: 'weekend-recaps', label: 'Recaps', desc: 'Weekend & nightly recaps' },
+  { id: 'maps', label: 'Maps & Duos', desc: 'Map splits & duo win rates' },
+  { id: 'stats', label: 'Player Stats', desc: 'StackScore & K/D leaderboards' },
+] as const
 
-function retiredGameTarget(): string | null {
-  const path = cleanPath().toLowerCase()
-  const hashView = window.location.hash.replace(/^#\/?/, '').split('/')[0].toLowerCase()
-  if (FLAPPY_OLD_PATHS.has(path) || FLAPPY_OLD_HASHES.has(hashView)) return 'coach-sully'
-  if (NEON_OLD_PATHS.has(path) || NEON_OLD_HASHES.has(hashView)) return 'ian'
-  return null
-}
+const STATS_VIEWS = new Set(['stats', 'matches', 'weekend-recaps', 'maps'])
+
+// Old standalone game routes redirect into Stackcade.
+const FLAPPY_OLD_PATHS = new Set(['/flappy', '/flappy-phoenix', '/coin-flip', '/games/flappy', '/games/coin-flip'])
+const NEON_OLD_PATHS = new Set(['/neon', '/neon-rocket'])
+const GAMES_OLD_PATHS = new Set(['/games', '/arcade'])
+const FLAPPY_OLD_HASHES = new Set(['flappy', 'flappy-phoenix', 'coin-flip'])
+const NEON_OLD_HASHES = new Set(['neon', 'neon-rocket'])
+const GAMES_OLD_HASHES = new Set(['games', 'arcade'])
+const PATH_VIEWS = new Set(['/weekend-recaps'])
 
 function cleanPath() {
   return window.location.pathname.replace(/\/+$/, '')
 }
 
+function legacyGameRedirect(): string | null {
+  const path = cleanPath().toLowerCase()
+  const hashView = window.location.hash.replace(/^#\/?/, '').split('/')[0].toLowerCase()
+  if (FLAPPY_OLD_PATHS.has(path) || FLAPPY_OLD_HASHES.has(hashView)) return 'stackcade/flappy'
+  if (NEON_OLD_PATHS.has(path) || NEON_OLD_HASHES.has(hashView)) return 'stackcade/neon'
+  if (GAMES_OLD_PATHS.has(path) || GAMES_OLD_HASHES.has(hashView)) return 'stackcade'
+  return null
+}
+
 function parseRoute() {
-  if (window.location.pathname.replace(/\/+$/, '') === '/weekend-recaps') {
+  if (cleanPath() === '/weekend-recaps') {
     const sub = window.location.hash.replace(/^#\/?/, '').split('/')[1]
     return { view: 'weekend-recaps', param: sub ?? null }
   }
-  const retired = retiredGameTarget()
-  if (retired) {
-    return { view: 'player', param: retired }
+  const legacy = legacyGameRedirect()
+  if (legacy) {
+    const [, sub] = legacy.split('/')
+    return { view: 'stackcade', param: sub ?? null }
   }
   const pathLoadout = window.location.pathname.match(/^\/player\/([^/]+)\/loadout\/?$/)
   if (pathLoadout) {
@@ -107,16 +117,33 @@ function parseRoute() {
     return { view: 'player', param: name ? slugForName(name) : raw }
   }
   const raw = window.location.hash.replace(/^#\/?/, '')
-  const [view, param, sub] = raw.split('/')
+  const [viewRaw, paramRaw, sub] = raw.split('/')
+  const view = (viewRaw || '').toLowerCase()
+  const param = paramRaw ? decodeURIComponent(paramRaw) : null
+
+  // Stats deep-links & aliases (#/stats/matches, #/stats/recaps, #/stats/maps, #/recaps, #/maps-duos)
+  if (view === 'stats' && param) {
+    const p = param.toLowerCase()
+    if (p === 'matches') return { view: 'matches', param: sub ? decodeURIComponent(sub) : null }
+    if (p === 'recaps' || p === 'weekend-recaps') return { view: 'weekend-recaps', param: sub ? decodeURIComponent(sub) : null }
+    if (p === 'maps' || p === 'maps-duos') return { view: 'maps', param: null }
+  }
+  if (view === 'recaps') return { view: 'weekend-recaps', param }
+  if (view === 'maps-duos') return { view: 'maps', param: null }
+
+  if (view === 'stackcade') {
+    const canonical = canonicalStackcadeSlug(param)
+    return { view: 'stackcade', param: canonical }
+  }
+
   if ((view === 'player' || view === 'roster') && param) {
-    const decoded = decodeURIComponent(param)
-    const name = nameForSlug(decoded) ?? decoded
+    const name = nameForSlug(param) ?? param
     if (sub && sub.toLowerCase() === 'loadout') {
       return { view: 'loadout', param: slugForName(name) }
     }
     return { view: 'player', param: slugForName(name) }
   }
-  return { view: view || 'home', param: param ? decodeURIComponent(param) : null }
+  return { view: view || 'home', param }
 }
 
 export default function App() {
@@ -124,6 +151,10 @@ export default function App() {
   const [{ view, param }, setRoute] = useState(parseRoute)
   const [match, setMatch] = useState<Match | null>(null)
   const [reportOpen, setReportOpen] = useState(false)
+  const [statsMenuOpen, setStatsMenuOpen] = useState(false)
+  const [statsMenuPos, setStatsMenuPos] = useState<{ top: number; left: number }>({ top: 56, left: 16 })
+  const statsBtnRef = useRef<HTMLButtonElement | null>(null)
+  const statsMenuRef = useRef<HTMLDivElement | null>(null)
   const shellRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -182,15 +213,16 @@ export default function App() {
 
   useEffect(() => {
     const sync = () => {
-      const retired = retiredGameTarget()
-      if (retired) window.history.replaceState({}, '', `/player/${retired}`)
+      const legacy = legacyGameRedirect()
+      if (legacy) window.history.replaceState({}, '', `/#/${legacy}`)
       setRoute(parseRoute())
+      setStatsMenuOpen(false)
     }
     window.addEventListener('hashchange', sync)
     window.addEventListener('popstate', sync)
-    const retired = retiredGameTarget()
-    if (retired) {
-      window.history.replaceState({}, '', `/player/${retired}`)
+    const legacy = legacyGameRedirect()
+    if (legacy) {
+      window.history.replaceState({}, '', `/#/${legacy}`)
       setRoute(parseRoute())
     }
     if (!window.location.hash && !window.location.pathname.startsWith('/player/') && !PATH_VIEWS.has(cleanPath())) {
@@ -202,9 +234,33 @@ export default function App() {
     }
   }, [])
 
+  // Close Stats dropdown on outside click, Escape, or scroll/resize
+  useEffect(() => {
+    if (!statsMenuOpen) return
+    const onDocClick = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (statsMenuRef.current?.contains(t) || statsBtnRef.current?.contains(t)) return
+      setStatsMenuOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setStatsMenuOpen(false) }
+    document.addEventListener('mousedown', onDocClick)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDocClick)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [statsMenuOpen])
+
   const playerName = view === 'player' && param ? nameForSlug(param) : null
   const loadoutName = view === 'loadout' && param ? nameForSlug(param) : null
-  const active = (playerName || loadoutName) ? 'roster' : TABS.some((tab) => tab.id === view) ? view : 'home'
+  const isStatsView = STATS_VIEWS.has(view)
+  const activeTab = (playerName || loadoutName)
+    ? 'roster'
+    : isStatsView
+    ? 'stats'
+    : TABS.some((tab) => tab.id === view)
+    ? view
+    : 'home'
 
   useEffect(() => {
     if (view === 'player' && param && window.location.pathname !== `/player/${param}`) {
@@ -213,9 +269,9 @@ export default function App() {
   }, [view, param])
 
   const focusedMatch = useMemo(() => {
-    if (active === 'matches' && param) return stack.matches.find((row) => row.id === param) ?? null
+    if (view === 'matches' && param) return stack.matches.find((row) => row.id === param) ?? null
     return null
-  }, [active, param])
+  }, [view, param])
 
   useEffect(() => {
     if (focusedMatch) setMatch(focusedMatch)
@@ -223,6 +279,7 @@ export default function App() {
   }, [view, param, focusedMatch])
 
   function go(next: string) {
+    setStatsMenuOpen(false)
     if (next.startsWith('player/')) {
       const slug = next.slice('player/'.length)
       const name = nameForSlug(slug)
@@ -238,15 +295,31 @@ export default function App() {
       window.scrollTo(0, 0)
       return
     }
-    if (FLAPPY_OLD_HASHES.has(next)) return go('player/coach-sully')
-    if (NEON_OLD_HASHES.has(next)) return go('player/ian')
+    if (FLAPPY_OLD_HASHES.has(next)) return go('stackcade/flappy')
+    if (NEON_OLD_HASHES.has(next)) return go('stackcade/neon')
+    if (GAMES_OLD_HASHES.has(next)) return go('stackcade')
     const hash = `#/${next}`
     if (window.location.pathname.startsWith('/player/') || PATH_VIEWS.has(cleanPath())) {
       window.history.pushState({}, '', `/${hash}`)
+    } else {
+      window.location.hash = hash
     }
-    else window.location.hash = hash
     setRoute(parseRoute())
     window.scrollTo(0, 0)
+  }
+
+  function toggleStatsMenu() {
+    if (statsMenuOpen) { setStatsMenuOpen(false); return }
+    const rect = statsBtnRef.current?.getBoundingClientRect()
+    if (rect) {
+      const menuW = 228
+      const maxLeft = Math.max(8, window.innerWidth - menuW - 10)
+      setStatsMenuPos({
+        top: Math.round(rect.bottom + 6),
+        left: Math.round(Math.min(Math.max(8, rect.left), maxLeft)),
+      })
+    }
+    setStatsMenuOpen(true)
   }
 
   function openPlayer(name: string) {
@@ -265,7 +338,13 @@ export default function App() {
     window.scrollTo(0, 0)
   }
 
-  const isHome = !playerName && !loadoutName && view !== 'player' && view !== 'loadout' && active === 'home'
+  const isHome = !playerName && !loadoutName && view !== 'player' && view !== 'loadout' && activeTab === 'home'
+
+  const statsActiveLabel =
+    view === 'matches' ? 'Stats · Matches' :
+    view === 'weekend-recaps' ? 'Stats · Recaps' :
+    view === 'maps' ? 'Stats · Maps & Duos' :
+    'Stats'
 
   return (
     <TwitchLiveProvider>
@@ -296,11 +375,29 @@ export default function App() {
           <strong>THE STACK</strong>
         </a>
         <nav className="nav" aria-label="Primary">
-          {TABS.map((tab) => (
-            <button key={tab.id} className={active === tab.id ? 'active' : ''} onClick={() => go(tab.id)}>
-              {tab.label}
-            </button>
-          ))}
+          {TABS.map((tab) => {
+            if (tab.id === 'stats') {
+              return (
+                <button
+                  key={tab.id}
+                  ref={statsBtnRef}
+                  type="button"
+                  className={'nav-dropdown-btn' + (activeTab === 'stats' ? ' active' : '')}
+                  aria-expanded={statsMenuOpen}
+                  aria-haspopup="menu"
+                  data-testid="nav-stats-dropdown"
+                  onClick={toggleStatsMenu}
+                >
+                  {activeTab === 'stats' ? statsActiveLabel : tab.label} <span className="nav-caret" aria-hidden="true">▾</span>
+                </button>
+              )
+            }
+            return (
+              <button key={tab.id} type="button" className={activeTab === tab.id ? 'active' : ''} onClick={() => go(tab.id)}>
+                {tab.label}
+              </button>
+            )
+          })}
         </nav>
         {/* Invisible slot keeps the original socials layout inside the sticky header. */}
         <div className="social-links header-socials header-socials-slot" aria-hidden="true" />
@@ -309,6 +406,30 @@ export default function App() {
           <ReportBugButton onClick={() => setReportOpen(true)} />
         </div>
       </header>
+
+      {statsMenuOpen && (
+        <div
+          ref={statsMenuRef}
+          className="stats-dropdown-menu"
+          role="menu"
+          data-testid="stats-dropdown-menu"
+          style={{ top: statsMenuPos.top, left: statsMenuPos.left }}
+        >
+          {STATS_SUB_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              role="menuitem"
+              className={'stats-dropdown-item' + (view === opt.id ? ' is-current' : '')}
+              data-testid={`stats-opt-${opt.id}`}
+              onClick={() => go(opt.id)}
+            >
+              <b>{opt.label}</b>
+              <small>{opt.desc}</small>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Socials stay in place at the top, but scroll away with the page instead of sticking. */}
       <div className="header-socials-strip">
@@ -322,6 +443,7 @@ export default function App() {
             onBack={() => go('roster')}
             onOpenPlayer={openPlayer}
             onOpenMatch={setMatch}
+            onGo={go}
           />
         )}
         {playerName && !isGuestPageName(playerName) && (
@@ -330,6 +452,7 @@ export default function App() {
             onBack={() => go('roster')}
             onOpenPlayer={openPlayer}
             onOpenMatch={setMatch}
+            onGo={go}
           />
         )}
         {loadoutName && (
@@ -340,19 +463,22 @@ export default function App() {
           />
         )}
         {view === 'player' && !playerName && (
-          <PlayerPage name="" onBack={() => go('roster')} onOpenPlayer={openPlayer} onOpenMatch={setMatch} />
+          <PlayerPage name="" onBack={() => go('roster')} onOpenPlayer={openPlayer} onOpenMatch={setMatch} onGo={go} />
         )}
-        {!playerName && !loadoutName && view !== 'player' && view !== 'loadout' && active === 'home' && <Home onOpenMatch={setMatch} onGo={go} onOpenPlayer={openPlayer} />}
-        {!playerName && !loadoutName && view !== 'player' && view !== 'loadout' && active === 'stats' && <StatsHub onOpenPlayer={openPlayer} />}
-        {!playerName && !loadoutName && view !== 'player' && view !== 'loadout' && active === 'roster' && (
+        {!playerName && !loadoutName && view !== 'player' && view !== 'loadout' && activeTab === 'home' && <Home onOpenMatch={setMatch} onGo={go} onOpenPlayer={openPlayer} />}
+        {!playerName && !loadoutName && view !== 'player' && view !== 'loadout' && view === 'stats' && <StatsHub onOpenPlayer={openPlayer} />}
+        {!playerName && !loadoutName && view !== 'player' && view !== 'loadout' && activeTab === 'roster' && (
           <Roster onOpenPlayer={openPlayer} />
         )}
-        {!playerName && !loadoutName && view !== 'player' && view !== 'loadout' && active === 'rankings' && <Rankings onOpenPlayer={openPlayer} />}
-        {active === 'matches' && <Matches onOpenMatch={setMatch} focusId={param} />}
-        {active === 'maps' && <MapsDuos onOpenPlayer={openPlayer} />}
-        {active === 'market' && <Market focus={param} />}
-        {active === 'cases' && <Cases key={param ?? ''} initialPlayer={param} onOpenPlayer={openPlayer} />}
-        {active === 'weekend-recaps' && <WeekendRecaps focus={param} />}
+        {!playerName && !loadoutName && view !== 'player' && view !== 'loadout' && activeTab === 'rankings' && <Rankings onOpenPlayer={openPlayer} />}
+        {!playerName && !loadoutName && view !== 'player' && view !== 'loadout' && activeTab === 'stackcade' && (
+          <Stackcade gameSlug={param} onGo={go} />
+        )}
+        {view === 'matches' && <Matches onOpenMatch={setMatch} focusId={param} />}
+        {view === 'maps' && <MapsDuos onOpenPlayer={openPlayer} />}
+        {activeTab === 'market' && <Market focus={param} />}
+        {activeTab === 'cases' && <Cases key={param ?? ''} initialPlayer={param} onOpenPlayer={openPlayer} />}
+        {view === 'weekend-recaps' && <WeekendRecaps focus={param} />}
       </main>
 
       <footer className="footer">
@@ -363,12 +489,12 @@ export default function App() {
         <p className="muted">Act 6 group games through {stack.team.data_through} · Glitch · {stack.meta.season}</p>
       </footer>
 
-      <MobileTabLoop tabs={TABS} active={active} onGo={go} />
+      <MobileTabLoop tabs={TABS} active={activeTab} onGo={go} />
 
       <TwitchPersistentPlayer isHome={isHome} onGoHome={() => go('home')} shellRef={shellRef} />
 
       {match && <MatchModal match={match} onClose={() => setMatch(null)} />}
-      {reportOpen && <ReportBugModal currentTab={tabLabel(view === 'player' ? 'player' : active)} onClose={() => setReportOpen(false)} />}
+      {reportOpen && <ReportBugModal currentTab={tabLabel(view === 'player' ? 'player' : view)} onClose={() => setReportOpen(false)} />}
     </div>
     </TwitchLiveProvider>
   )

@@ -1,4 +1,5 @@
 import { ProfileShowcase } from '../components/ProfileShowcase'
+import { PLAYER_GAME_SLUG } from './Stackcade'
 import { MAIN_ROSTER_ORDER, rosterByName, stack } from '../data'
 import { ALTERNATE_ORDER, GUEST_WEEKLY_ROWS, getGuestProfile, getGuestSummary, isGuestStacker } from '../data/alternateStackers'
 import type { GuestGameEntry, GuestStackerName } from '../data/alternateStackers'
@@ -9,8 +10,6 @@ const WEEK_RANGE_LABEL = WEEK_NUMBERS.length
   ? (Math.min(...WEEK_NUMBERS) === Math.max(...WEEK_NUMBERS) ? `Week ${Math.min(...WEEK_NUMBERS)}` : `Weeks ${Math.min(...WEEK_NUMBERS)}–${Math.max(...WEEK_NUMBERS)}`)
   : 'Weeks'
 import { AgentIcon, Shape, TierPill } from '../components/ui'
-import { StackFishing } from '../components/StackFishing'
-import { IzziSolitaire } from '../components/IzziSolitaire'
 import { agentIcon, isOvertime, meetCard, meetCardWebp } from '../lib/assets'
 import { formatNum, formatPct, formatRecord } from '../lib/stats'
 import type { Match, SquadType } from '../types'
@@ -79,11 +78,13 @@ export function GuestPlayerPage({
   onBack,
   onOpenPlayer,
   onOpenMatch,
+  onGo,
 }: {
   name: GuestStackerName
   onBack: () => void
   onOpenPlayer: (name: string) => void
   onOpenMatch: (match: Match) => void
+  onGo?: (next: string) => void
 }) {
   const profile = getGuestProfile(name)!
   const summary = getGuestSummary(name)
@@ -221,16 +222,26 @@ export function GuestPlayerPage({
         </div>
       </section>
 
-      {name === 'Doof' && (
-        <section className="section profile-arcade" data-testid="profile-fishing">
-          <StackFishing />
-        </section>
-      )}
-      {name === 'Izzi' && (
-        <section className="section profile-arcade" data-testid="profile-solitaire">
-          <IzziSolitaire />
-        </section>
-      )}
+      {(() => {
+        const sig = PLAYER_GAME_SLUG[name]
+        const target = sig ? `stackcade/${sig.slug}` : 'stackcade'
+        return (
+          <section className="profile-stackcade-bar" data-testid="profile-stackcade-link">
+            <span>
+              {sig ? <>Games moved to <b>Stackcade</b> — play {name}&apos;s <b>{sig.label}</b> &amp; leaderboard there.</> : <>Games moved to <b>Stackcade</b>.</>}
+            </span>
+            <a
+              className="ghost profile-stackcade-btn"
+              href={`#/${target}`}
+              onClick={(e) => {
+                if (onGo) { e.preventDefault(); onGo(target) }
+              }}
+            >
+              Play in Stackcade →
+            </a>
+          </section>
+        )
+      })()}
 
       <section className="section">
         <div className="section-head">

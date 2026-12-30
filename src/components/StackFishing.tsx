@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { BANK_ROSTER, fetchSession, getRememberChoice, SIGNED_OUT_EVENT } from '../stackmarketBank'
 import { FishingProShop, GearBadge, hasGear, loadGear, startGearedCast, type Boosted, type Gear } from './FishingProShop'
+import { RankBadge, RankUpPopup, RodRankPanel, isRodRank, rosterIdForName, type RodRank, type RodRankMap } from './RodRank'
 import { RememberBrowser, SessionActions } from './RememberBrowser'
 import { SunkenCaseCard, drawSunkenCase, sunkenOf } from './SunkenCase'
 import { SunkenCasePreviewTest, forcedCaseArmed, takeForcedCase } from './SunkenCasePreviewTest'
@@ -182,15 +183,15 @@ function validBoardEntry(e: unknown): e is BoardEntry {
 
 const JSON_HEADERS = { 'Content-Type': 'application/json', Accept: 'application/json' }
 
-async function loadBoard(): Promise<{ live: boolean; entries: BoardEntry[] }> {
+async function loadBoard(): Promise<{ live: boolean; entries: BoardEntry[]; rodRanks: RodRankMap | null }> {
   try {
     const res = await fetch('/api/fishing-leaderboard', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
     if (res.ok) {
-      const data = (await res.json()) as { ok?: boolean; entries?: unknown }
-      if (data && data.ok === true && Array.isArray(data.entries)) return { live: true, entries: data.entries.filter(validBoardEntry) }
+      const data = (await res.json()) as { ok?: boolean; entries?: unknown; rodRanks?: RodRankMap }
+      if (data && data.ok === true && Array.isArray(data.entries)) return { live: true, entries: data.entries.filter(validBoardEntry), rodRanks: data.rodRanks && typeof data.rodRanks === 'object' ? data.rodRanks : null }
     }
   } catch { /* offline */ }
-  return { live: false, entries: [] }
+  return { live: false, entries: [], rodRanks: null }
 }
 
 type CastStart = { castToken: string; seed: number; boosted?: Boosted | null }
@@ -244,14 +245,14 @@ async function submitCatch(castToken: string, player: string, clean: boolean) {
 }
 
 // Asks the server whether this landed catch is the one-time special catch.
-async function checkLandedCatch(castToken: string, player: string): Promise<boolean> {
+async function checkLandedCatch(castToken: string, player: string): Promise<{ calhoun: boolean; rod: { counted?: boolean; rankedUp?: boolean; rank?: RodRank; playerId?: string } | null }> {
   try {
     const out = await timedPost('/api/fishing-leaderboard', { action: 'land_catch', castToken, player, caught: true }, 12000)
-    if (!out.res.ok) return false
-    const data = out.data as { ok?: boolean; celebration?: unknown } | null
-    return Boolean(data && data.ok === true && data.celebration === 'calhoun')
+    if (!out.res.ok) return { calhoun: false, rod: null }
+    const data = out.data as { ok?: boolean; celebration?: unknown; rod?: { counted?: boolean; rankedUp?: boolean; rank?: RodRank; playerId?: string } } | null
+    return { calhoun: Boolean(data && data.ok === true && data.celebration === 'calhoun'), rod: data && data.ok === true && data.rod ? data.rod : null }
   } catch {
-    return false
+    return { calhoun: false, rod: null }
   }
 }
 
@@ -417,7 +418,7 @@ function getAstraImg() {
 
 // Astra: fisher on the dock in a purple-and-gold outfit, with her portrait as the head.
 // pose: 'idle' | 'charge' | 'cast' | 'reel' | 'cheer'. Returns the rod tip for the line.
-function drawAstra(ctx: CanvasRenderingContext2D, x: number, feetY: number, u: number, pose: string, t: number, bend: number) {
+function drawAstra(ctx: CanvasRenderingContext2D, x: number, feetY: number, u: number, pose: string, t: number, bend: number, skinRod?: { color: string; accent: string; glow: boolean } | null) {
   const skin = '#6e4636'
   const skinLo = '#52311f'
   const purple = '#6d3fc4'
@@ -516,7 +517,19 @@ function drawAstra(ctx: CanvasRenderingContext2D, x: number, feetY: number, u: n
   ctx.moveTo(handX - 5 * u, handY + 5 * u)
   ctx.lineTo(handX, handY)
   ctx.stroke()
-  ctx.strokeStyle = '#c8a46a'
+  ctx.strokeStyle = skinRod ? skinRod.color : '#c8a46a'
+  if (skinRod && skinRod.glow) {
+    ctx.save()
+    ctx.shadowColor = skinRod.accent
+    ctx.shadowBlur = 10 * u * (0.8 + 0.2 * Math.sin(t * 3))
+    ctx.strokeStyle = skinRod.accent
+    ctx.lineWidth = Math.max(2.5, u * 2.2)
+    ctx.beginPath()
+    ctx.moveTo(handX, handY)
+    ctx.quadraticCurveTo((handX + tipX) / 2 + bend * 4 * u, (handY + tipY) / 2 + bend * 12 * u, tipX, tipY)
+    ctx.stroke()
+    ctx.restore()
+  }
   ctx.lineWidth = Math.max(1.5, u * 1.3)
   ctx.beginPath()
   ctx.moveTo(handX, handY)
@@ -581,6 +594,9 @@ export function StackFishing() {
   const activeCastRef = useRef<{ player: string; promise: Promise<CastStart | null> } | null>(null)
   const nameRef = useRef('')
   const [playerName, setPlayerName] = useState('')
+  const [rodRanks, setRodRanks] = useState<RodRankMap | null>(null)
+  const [rankUp, setRankUp] = useState<RodRank | null>(null)
+  const rodSkinRef = useRef<{ color: string; accent: string; glow: boolean } | null>(null)
   const [nameDraft, setNameDraft] = useState('')
   const [nameEditing, setNameEditing] = useState(false)
   const [nameError, setNameError] = useState('')
@@ -671,6 +687,7 @@ export function StackFishing() {
     setBoardBusy(true)
     const r = await loadBoard()
     setBoard(r.entries)
+    if (r.rodRanks) setRodRanks(r.rodRanks)
     setBoardLive(r.live)
     setBoardBusy(false)
   }
@@ -806,16 +823,16 @@ export function StackFishing() {
     const shop = gearRef.current
     if (__C4_PREVIEW_TEST__ && forcedCaseArmed()) {
       const extra = takeForcedCase()
-      const promise = shop.playerId && hasGear(shop.gear) ? gearedCast(shop.playerId, player, extra) : startCast(player, extra)
+      const promise = shop.playerId ? gearedCast(shop.playerId, player, extra) : startCast(player, extra)
       activeCastRef.current = { player, promise }
       return promise
     }
-    if (shop.playerId && (shop.loading || hasGear(shop.gear))) {
+    if (shop.playerId) {
+      // Every signed-in cast goes through the shop so the server stamps the rod rank into it.
       const owner = shop.playerId
       const promise = (async () => {
         if (shop.loading) await shop.loading
-        if (gearRef.current === shop && hasGear(shop.gear)) return gearedCast(owner, player)
-        return startCast(player)
+        return gearedCast(owner, player)
       })()
       activeCastRef.current = { player, promise }
       return promise
@@ -856,7 +873,14 @@ export function StackFishing() {
         setPostError('This catch wasn’t registered with the live server, so it can’t be sold or posted. Release it and cast again.')
         setPostFinal(true)
       }
-      const special = started ? await checkLandedCatch(started.castToken, castPlayer || nameRef.current || 'Guest') : false
+      const landed = started ? await checkLandedCatch(started.castToken, castPlayer || nameRef.current || 'Guest') : { calhoun: false, rod: null }
+      const special = landed.calhoun
+      if (landed.rod && isRodRank(landed.rod.rank) && landed.rod.playerId) {
+        const pid = landed.rod.playerId
+        const rk = landed.rod.rank
+        setRodRanks((prev) => ({ ...(prev ?? {}), [pid]: { ...rk, player: prev?.[pid]?.player ?? '' } }))
+        if (landed.rod.rankedUp) setRankUp(rk)
+      }
       if (!special) {
         setPendingCatches((prev) => prev.map((p) => (p.id === id ? { ...p, checking: false } : p)))
         return
@@ -1223,9 +1247,10 @@ export function StackFishing() {
         stage.dataset.zoneh = zoneH.toFixed(3)
         const inside = g.fishPos >= g.zone && g.fishPos <= g.zone + zoneH
         const line = g.boosted?.line ?? null
-        const tough = line === 'braided' ? (tier >= 2 ? 0.5 : 1) : line === 'titanium' ? 0.5 : 1
+        const rodLoss = typeof g.boosted?.reelLoss === 'number' ? g.boosted.reelLoss : 1
+        const tough = (line === 'braided' ? (tier >= 2 ? 0.5 : 1) : line === 'titanium' ? 0.5 : 1) * rodLoss
         g.progress += (inside ? 0.32 : -(0.2 + tier * 0.025) * tough) * dt
-        g.progress = Math.max(line === 'titanium' && tier >= 2 ? 0.02 : 0, Math.min(1, g.progress))
+        g.progress = Math.max((line === 'titanium' || g.boosted?.noSnapRare) && tier >= 2 ? 0.02 : 0, Math.min(1, g.progress))
         g.minProgress = Math.min(g.minProgress, g.progress)
         g.reelTick -= dt
         if (g.holding && g.reelTick <= 0) { sound('reel'); g.reelTick = 0.11 }
@@ -1369,7 +1394,7 @@ export function StackFishing() {
       else if (g.phase === 'reeling' || g.phase === 'bite') pose = 'reel'
       else if (g.phase === 'caught') pose = 'cheer'
       const bend = g.phase === 'reeling' ? 0.4 + (1 - g.progress) * 0.6 : g.phase === 'bite' ? 0.8 : 0
-      const rod = drawAstra(ctx, kx, feetY, u, pose, g.t, bend)
+      const rod = drawAstra(ctx, kx, feetY, u, pose, g.t, bend, rodSkinRef.current)
       g.castFromX = rod.tipX
       g.castFromY = rod.tipY
 
@@ -1648,6 +1673,10 @@ export function StackFishing() {
   }
 
   const phase = hud.phase
+  const hudRodId = bankSession?.playerId ?? rosterIdForName(playerName)
+  const hudRodRank = hudRodId && rodRanks ? rodRanks[hudRodId] ?? null : null
+  const hudRodWho = bankSession?.name ?? (hudRodId ? playerName : undefined)
+  rodSkinRef.current = hudRodRank ? { color: hudRodRank.color, accent: hudRodRank.accent, glow: hudRodRank.tier === 'radiant' } : null
   const pending = phase === 'caught' ? pendingCatches[0] ?? null : null
   const cardId = pending?.id ?? 0
   useEffect(() => {
@@ -2053,6 +2082,7 @@ export function StackFishing() {
           <div className="sf-stage" ref={stageRef} data-phase="ready" data-testid="fishing-stage">
             <canvas ref={canvasRef} aria-label="Stack Fishing game: Astra fishing from Doof's dock" />
             <GearBadge gear={gear} />
+            {hudRodRank && <RodRankPanel rank={hudRodRank} who={hudRodWho} compact />}
             {phase === 'lost' && (
               <div className="sc-card sc-lost" data-testid="fishing-result">
                 <div className="sc-kicker">Got away</div>
@@ -2087,7 +2117,13 @@ export function StackFishing() {
                   return (
                     <li key={entry.id} className={'place-' + Math.min(place, 4) + (mine ? ' mine' : '')}>
                       <span className="flappy-place">{place === 1 ? '♛' : ''}#{place}</span>
-                      <b>{entry.player}</b>
+                      <b className="sf-board-name">{entry.player}
+                      {(() => { const id = rosterIdForName(entry.player); const rk = id && rodRanks ? rodRanks[id] : null; return rk ? (
+                        <span className="rr-board-badge" style={{ ['--rr-a' as string]: rk.accent }} data-testid="fishing-board-rank" title={rk.name + ' rod · ' + rk.catches + ' fish'}>
+                          <RankBadge rank={rk} size={20} />{rk.name}
+                        </span>
+                      ) : null })()}
+                      </b>
                       <strong>{entry.weight.toFixed(1)} lb</strong>
                       <span className="flappy-tier" style={{ color: RARITY_COLOR[entry.rarity] }}>{entry.fish}</span>
                       <span className="muted">{shortDate(entry.updatedAt)}</span>
@@ -2126,6 +2162,7 @@ export function StackFishing() {
           </section>
         </aside>
       </div>
+      {rankUp && <RankUpPopup rank={rankUp} onClose={() => setRankUp(null)} />}
       {calhounPopup && createPortal(
         <div className="calhoun-overlay" role="dialog" aria-modal="true" aria-labelledby="calhoun-title" data-testid="calhoun-popup">
           <div className="calhoun-card">

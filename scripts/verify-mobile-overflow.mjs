@@ -12,7 +12,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const ROUTES = ['/', '/#/home', '/#/stats', '/#/roster', '/#/rankings', '/#/matches', '/#/weekend-recaps', '/#/maps', '/#/market', '/player/kermie', '/player/coach-sully', '/player/norm', '/player/izzi', '/player/ian', '/player/ryan', '/player/chin', '/player/mattio', '/player/kirsten', '/#/cases', '/player/doof']
+const ROUTES = ['/', '/#/home', '/#/stats', '/#/roster', '/#/rankings', '/#/matches', '/#/weekend-recaps', '/#/maps', '/#/market', '/player/kermie', '/player/coach-sully', '/player/norm', '/player/izzi', '/player/ian', '/player/ryan', '/player/chin', '/player/mattio', '/player/kirsten', '/#/cases', '/player/doof', '/#/stackcade', '/#/stackcade/plane', '/#/stackcade/golf']
 const LIVE = 'https://thestackisback.com'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 

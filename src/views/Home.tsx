@@ -86,7 +86,7 @@ const GAME_LOCATIONS = [
   { emoji: '🚀', game: 'Neon Rocket', host: 'Ian', slug: 'ian', lb: 'Biggest Payout leaderboard' },
   { emoji: '🎣', game: 'Stack Fishing', host: 'Doof', slug: 'doof', lb: 'Biggest Catch leaderboard' },
   { emoji: '🔍', game: 'Find Omen', host: 'Mattio', slug: 'mattio', lb: 'Highest Level leaderboard' },
-  { emoji: '🃏', game: 'Stack Solitaire', host: 'Izzi', slug: 'izzi', lb: 'Valorant Klondike' },
+  { emoji: '🃏', game: 'Stackitaire', host: 'Izzi', slug: 'izzi', lb: 'Valorant Klondike' },
   { emoji: '⚾', game: "C'mon Clump!", host: 'Norm', slug: 'norm', lb: 'High Score leaderboard' },
   { emoji: '🎱', game: '8 Ball Stack', host: 'Kirsten', slug: 'kirsten', lb: '8 Ball Stack leaderboard' },
 ]

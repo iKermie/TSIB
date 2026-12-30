@@ -3,7 +3,7 @@ import { BANK_ROSTER, fetchSession, getRememberChoice, loadBank, SIGNED_OUT_EVEN
 import { RememberBrowser } from './RememberBrowser'
 import './ArcadeCash.css'
 
-export type CashGame = 'flappy' | 'pool' | 'solitaire' | 'ump' | 'wanted'
+export type CashGame = 'flappy' | 'pool' | 'solitaire' | 'ump' | 'wanted' | 'plane' | 'golf'
 
 const RATES: Record<CashGame, string> = {
   flappy: '2 SC per pipe',
@@ -11,6 +11,8 @@ const RATES: Record<CashGame, string> = {
   solitaire: '50 SC per win + 1 per 20 points',
   ump: '1 SC per 20 points',
   wanted: '3 SC per level · up to 150 a run',
+  plane: '1 SC per 15 pts on safe landings · up to 66 SC/landing',
+  golf: '1 SC per 10 pts per 10-ball round · up to 150 SC/round',
 }
 
 type BankState = { ready: boolean; playerId: string | null; balance: number | null }

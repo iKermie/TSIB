@@ -714,7 +714,9 @@ var require_arcade_rewards = __commonJS({
       pool: { ttl: 7 * 24 * 60 * 60 * 1e3 },
       solitaire: { ttl: 7 * 24 * 60 * 60 * 1e3 },
       ump: { ttl: 60 * 60 * 1e3 },
-      wanted: { ttl: 3 * 60 * 60 * 1e3 }
+      wanted: { ttl: 3 * 60 * 60 * 1e3 },
+      plane: { ttl: 30 * 60 * 1e3 },
+      golf: { ttl: 60 * 60 * 1e3 }
     };
     var MAX_RUNS = 1500;
     var RECENT = 20;
@@ -730,6 +732,8 @@ var require_arcade_rewards = __commonJS({
       if (game === "solitaire") return 50 + Math.floor(Math.max(0, r.score) / 20);
       if (game === "ump") return Math.floor(Math.max(0, r.score) / 20);
       if (game === "wanted") return Math.min(WANTED_RUN_MAX, Math.max(0, r.level) * 3);
+      if (game === "plane") return Math.floor(Math.max(0, r.score) / 15);
+      if (game === "golf") return Math.floor(Math.max(0, r.score) / 10);
       throw new Error("Unknown arcade game");
     }
     var same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
@@ -805,7 +809,7 @@ var require_arcade_rewards = __commonJS({
       if (!led.games || typeof led.games !== "object") led.games = {};
       if (!Array.isArray(led.recent)) led.recent = [];
       let runs = (Array.isArray(led.runs) ? led.runs : []).filter((r) => Array.isArray(r) && r[2] > now - 12e4);
-      const id = game[0] + claim.nonce;
+      const id = (game === "plane" || game === "golf" ? game + ":" : game[0]) + claim.nonce;
       if (runs.some((r) => r[0] === id) || claim.startedAt <= (Number(led.floor) || 0)) {
         const seen = led.recent.find((r) => r && r.id === id);
         return { duplicate: true, payout: seen ? seen.payout : 0, base: seen ? seen.base : 0, pb: seen ? seen.pb : 0, top: seen ? seen.top : 0 };
@@ -833,6 +837,317 @@ var require_arcade_rewards = __commonJS({
   }
 });
 
+// api_src/rod-ranks.js
+var require_rod_ranks = __commonJS({
+  "api_src/rod-ranks.js"(exports2, module2) {
+    "use strict";
+    var TIERS = [
+      { tier: "iron", name: "Iron", per: 10, color: "#7d8471", accent: "#b9bfae" },
+      { tier: "bronze", name: "Bronze", per: 20, color: "#a9713f", accent: "#e0a86a" },
+      { tier: "silver", name: "Silver", per: 35, color: "#a9b4bf", accent: "#e6edf3" },
+      { tier: "gold", name: "Gold", per: 50, color: "#d9a928", accent: "#ffe08a" },
+      { tier: "platinum", name: "Platinum", per: 75, color: "#3fb6c4", accent: "#9ff0f7" },
+      { tier: "diamond", name: "Diamond", per: 100, color: "#b388ff", accent: "#e0ccff" },
+      { tier: "ascendant", name: "Ascendant", per: 150, color: "#2fbf71", accent: "#8ff0b8" },
+      { tier: "immortal", name: "Immortal", per: 200, color: "#c9364f", accent: "#ff8aa0" },
+      { tier: "radiant", name: "Radiant", per: 0, color: "#fff1b8", accent: "#fffbe6" }
+    ];
+    var RADIANT_STEP = 500;
+    var RANKS = [];
+    {
+      let min = 0;
+      for (let t = 0; t < TIERS.length - 1; t++) {
+        for (let d = 1; d <= 3; d++) {
+          RANKS.push({ index: RANKS.length, tier: TIERS[t].tier, tierName: TIERS[t].name, division: d, name: TIERS[t].name + " " + d, min, color: TIERS[t].color, accent: TIERS[t].accent });
+          const last = t === TIERS.length - 2 && d === 3;
+          min += last ? RADIANT_STEP : TIERS[t].per;
+        }
+      }
+      const r = TIERS[TIERS.length - 1];
+      RANKS.push({ index: RANKS.length, tier: r.tier, tierName: r.name, division: 0, name: r.name, min, color: r.color, accent: r.accent });
+    }
+    var PERKS = RANKS.map((rk) => {
+      const i = rk.index;
+      const radiant = i === RANKS.length - 1;
+      const steps = Math.min(i, 23);
+      return {
+        weightMul: round3(1 + steps * 4e-3 + (radiant ? 0.028 : 0)),
+        ceiling: round3(steps * 0.01 + (radiant ? 0.07 : 0)),
+        rareShift: round3(steps * 2e-3 + (radiant ? 0.014 : 0)),
+        reelLoss: round3(1 - (steps * 0.015 + (radiant ? 0.155 : 0))),
+        noSnapRare: radiant
+      };
+    });
+    function round3(n) {
+      return Math.round(n * 1e3) / 1e3;
+    }
+    var RARE_PLUS_CAP = 0.7;
+    var MAX_WEIGHT = 500;
+    var MAX_COUNTED = 400;
+    var ROSTER = [
+      ["kermie", "Kermie"],
+      ["mattio", "Mattio"],
+      ["chin", "Chin"],
+      ["ian", "Ian"],
+      ["coach-sully", "Coach Sully"],
+      ["ryan", "Ryan"],
+      ["norm", "Norm"],
+      ["kirsten", "Kirsten"],
+      ["doof", "Doof"],
+      ["izzi", "Izzi"]
+    ];
+    var keyOf = (s) => String(s || "").normalize("NFKC").trim().toLowerCase();
+    function rosterIdByName(name) {
+      const k = keyOf(name);
+      const row = ROSTER.find(([, n]) => n.toLowerCase() === k);
+      return row ? row[0] : null;
+    }
+    function rosterName(id) {
+      const row = ROSTER.find(([i]) => i === id);
+      return row ? row[1] : null;
+    }
+    function cleanCount(n) {
+      return Number.isInteger(n) && n > 0 ? n : 0;
+    }
+    function rankIndexFor(catches) {
+      const n = cleanCount(catches);
+      let idx = 0;
+      for (let i = 0; i < RANKS.length; i++) if (n >= RANKS[i].min) idx = i;
+      return idx;
+    }
+    function rankView(catches) {
+      const n = cleanCount(catches);
+      const i = rankIndexFor(n);
+      const rk = RANKS[i];
+      const next = i + 1 < RANKS.length ? RANKS[i + 1] : null;
+      const p = PERKS[i];
+      return {
+        catches: n,
+        index: i,
+        tier: rk.tier,
+        division: rk.division,
+        name: rk.name,
+        color: rk.color,
+        accent: rk.accent,
+        rankStart: rk.min,
+        next: next ? next.name : null,
+        nextAt: next ? next.min : null,
+        progress: next ? n - rk.min : null,
+        needed: next ? next.min - rk.min : null,
+        toNext: next ? next.min - n : 0,
+        maxed: !next,
+        perks: { weightMul: p.weightMul, ceiling: p.ceiling, rareShift: p.rareShift, reelLoss: p.reelLoss, noSnapRare: p.noSnapRare }
+      };
+    }
+    function perksFor(index) {
+      return Number.isInteger(index) && index >= 0 && index < PERKS.length ? PERKS[index] : PERKS[0];
+    }
+    function shiftedTiers(baseTiers, index) {
+      const p = perksFor(index);
+      const t = baseTiers.slice();
+      if (p.rareShift > 0) {
+        const low = t[0] + t[1];
+        const move = low * p.rareShift;
+        const high = t[2] + t[3] + t[4] + t[5];
+        t[0] -= move * (t[0] / low);
+        t[1] -= move * (t[1] / low);
+        for (let i = 2; i < 6; i++) t[i] += move * (t[i] / high);
+      }
+      const total = t.reduce((a, b) => a + b, 0);
+      const rare = t[2] + t[3] + t[4] + t[5];
+      if (rare / total > RARE_PLUS_CAP) {
+        const lowSum = t[0] + t[1];
+        const wantLow = rare * (1 - RARE_PLUS_CAP) / RARE_PLUS_CAP;
+        const k = wantLow / lowSum;
+        t[0] *= k;
+        t[1] *= k;
+      }
+      return t;
+    }
+    function rarePlusChance(tiers) {
+      const total = tiers.reduce((a, b) => a + b, 0);
+      return (tiers[2] + tiers[3] + tiers[4] + tiers[5]) / total;
+    }
+    function ledgerOf(state) {
+      const r = state.rodRanks;
+      return r && typeof r === "object" && !Array.isArray(r) ? r : null;
+    }
+    function historyCounts(state, fishingDoc) {
+      const seen = /* @__PURE__ */ new Map();
+      const sales = Array.isArray(state && state.fishSales) ? state.fishSales : [];
+      for (const row of sales) {
+        if (!row || typeof row.id !== "string" || typeof row.playerId !== "string") continue;
+        if (!rosterName(row.playerId)) continue;
+        if (row.fish === "Calhoun" || /^Sunken /.test(String(row.fish || ""))) {
+          if (/^Sunken /.test(String(row.fish || ""))) continue;
+        }
+        if (!seen.has(row.id)) seen.set(row.id, row.playerId);
+      }
+      const used = fishingDoc && Array.isArray(fishingDoc.usedCasts) ? fishingDoc.usedCasts : [];
+      for (const row of used) {
+        if (!row || typeof row.id !== "string" || typeof row.player !== "string") continue;
+        const pid = rosterIdByName(row.player);
+        if (!pid) continue;
+        if (!seen.has(row.id)) seen.set(row.id, pid);
+      }
+      const counts = {};
+      for (const [id] of ROSTER) counts[id] = 0;
+      for (const pid of seen.values()) counts[pid] += 1;
+      return { counts, ids: seen };
+    }
+    function seedLedger(state, fishingDoc, now) {
+      if (ledgerOf(state) && state.rodRanks.seededAt) return false;
+      const { counts, ids } = historyCounts(state, fishingDoc);
+      const players = {};
+      for (const [id] of ROSTER) players[id] = { base: counts[id] || 0, counted: [] };
+      state.rodRanks = { version: 1, seededAt: now, players };
+      const seeded = [];
+      for (const [nonce] of ids) seeded.push(nonce);
+      state.rodRanks.seeded = seeded.slice(-2e3);
+      return true;
+    }
+    function playerRow(state, playerId) {
+      const led = ledgerOf(state);
+      if (!led || !led.players || typeof led.players !== "object") return null;
+      const row = led.players[playerId];
+      return row && typeof row === "object" ? row : null;
+    }
+    function catchesOf(state, playerId) {
+      const row = playerRow(state, playerId);
+      if (!row) return 0;
+      return cleanCount(row.base) + (Array.isArray(row.counted) ? row.counted.length : 0);
+    }
+    function recordCatch(state, playerId, nonce) {
+      const led = ledgerOf(state);
+      if (!led || !rosterName(playerId) || typeof nonce !== "string" || !nonce) return { counted: false };
+      if (!led.players || typeof led.players !== "object") led.players = {};
+      let row = playerRow(state, playerId);
+      if (!row) {
+        row = { base: 0, counted: [] };
+        led.players[playerId] = row;
+      }
+      if (!Array.isArray(row.counted)) row.counted = [];
+      const before = catchesOf(state, playerId);
+      if (Array.isArray(led.seeded) && led.seeded.includes(nonce)) return { counted: false, before, after: before };
+      for (const id of Object.keys(led.players)) {
+        const other = led.players[id];
+        if (other && Array.isArray(other.counted) && other.counted.includes(nonce)) return { counted: false, before, after: before };
+      }
+      row.counted.push(nonce);
+      if (row.counted.length > MAX_COUNTED) {
+        const drop = row.counted.length - MAX_COUNTED;
+        row.counted = row.counted.slice(drop);
+        row.base = cleanCount(row.base) + drop;
+      }
+      return { counted: true, before, after: before + 1 };
+    }
+    function allRanks(state) {
+      const out = {};
+      for (const [id, name] of ROSTER) out[id] = { player: name, ...rankView(catchesOf(state, id)) };
+      return out;
+    }
+    var LINE_PRICES = { braided: 2e3, titanium: 7500 };
+    function lineRefundPlan(state) {
+      const gear = state && state.fishingGear && typeof state.fishingGear === "object" ? state.fishingGear : {};
+      const plan = [];
+      for (const [pid] of ROSTER) {
+        const g = gear[pid];
+        if (!g || typeof g !== "object") continue;
+        const owned = /* @__PURE__ */ new Set();
+        if (Array.isArray(g.lines)) {
+          for (const l of g.lines) if (LINE_PRICES[l]) owned.add(l);
+        }
+        const paid = {};
+        if (Array.isArray(g.purchases)) for (const p of g.purchases) {
+          if (p && LINE_PRICES[p.itemId]) {
+            owned.add(p.itemId);
+            paid[p.itemId] = Number.isFinite(p.price) && p.price > 0 ? Math.round(p.price) : LINE_PRICES[p.itemId];
+          }
+        }
+        for (const l of ["braided", "titanium"]) {
+          if (owned.has(l)) plan.push({ playerId: pid, itemId: l, amount: paid[l] || LINE_PRICES[l] });
+        }
+      }
+      return plan;
+    }
+    function applyLineRefund(state, now) {
+      if (state.rodLineRefund && state.rodLineRefund.done) return { applied: false, refunds: state.rodLineRefund.refunds || [] };
+      const plan = lineRefundPlan(state);
+      const refunds = [];
+      for (const r of plan) {
+        const acct = state.accounts && state.accounts[r.playerId];
+        if (!acct || typeof acct.cash !== "number" || !Number.isFinite(acct.cash)) continue;
+        acct.cash = Math.round(acct.cash) + r.amount;
+        acct.updatedAt = now;
+        refunds.push({ ...r, balance: acct.cash });
+      }
+      const gear = state.fishingGear && typeof state.fishingGear === "object" ? state.fishingGear : {};
+      for (const pid of Object.keys(gear)) {
+        const g = gear[pid];
+        if (!g || typeof g !== "object") continue;
+        g.lines = [];
+        g.line = null;
+      }
+      state.rodLineRefund = { done: true, at: now, refunds };
+      return { applied: true, refunds };
+    }
+    function raiseCatchFloor(state, playerId, floor, now, reason) {
+      if (!rosterName(playerId)) return { ok: false, error: "Unknown player" };
+      if (!Number.isInteger(floor) || floor < 0 || floor > 1e5) return { ok: false, error: "floor must be an integer from 0 to 100000" };
+      const led = ledgerOf(state);
+      if (!led || !led.seededAt) return { ok: false, error: "Rod ranks are not seeded yet" };
+      if (!led.players || typeof led.players !== "object" || Array.isArray(led.players)) led.players = {};
+      let row = playerRow(state, playerId);
+      if (!row) {
+        row = { base: 0, counted: [] };
+        led.players[playerId] = row;
+      }
+      const before = catchesOf(state, playerId);
+      if (before >= floor) return { ok: true, raised: false, before, after: before, rank: rankView(before) };
+      const base = Number.isInteger(row.base) ? row.base : 0;
+      row.base = base + (floor - before);
+      const after = catchesOf(state, playerId);
+      if (!Array.isArray(led.credits)) led.credits = [];
+      led.credits.push({
+        playerId,
+        floor,
+        before,
+        after,
+        added: after - before,
+        at: now,
+        reason: typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 160) : "starting catch credit"
+      });
+      if (led.credits.length > 200) led.credits = led.credits.slice(-200);
+      return { ok: true, raised: true, before, after, rank: rankView(after) };
+    }
+    module2.exports = {
+      TIERS,
+      RANKS,
+      PERKS,
+      RARE_PLUS_CAP,
+      MAX_WEIGHT,
+      RADIANT_STEP,
+      LINE_PRICES,
+      rankIndexFor,
+      rankView,
+      perksFor,
+      shiftedTiers,
+      rarePlusChance,
+      rosterIdByName,
+      rosterName,
+      ledgerOf,
+      historyCounts,
+      seedLedger,
+      catchesOf,
+      recordCatch,
+      allRanks,
+      lineRefundPlan,
+      applyLineRefund,
+      raiseCatchFloor
+    };
+  }
+});
+
 // api_src/fishing-gear.js
 var require_fishing_gear = __commonJS({
   "api_src/fishing-gear.js"(exports2, module2) {
@@ -845,6 +1160,7 @@ var require_fishing_gear = __commonJS({
       braided: { id: "braided", name: "Braided", price: 2e3, ceiling: 0.2 },
       titanium: { id: "titanium", name: "Titanium", price: 7500, ceiling: 0.4 }
     };
+    var rodRanks2 = require_rod_ranks();
     var MAX_WEIGHT = 500;
     var MAX_PACKS = 10;
     var MAX_PURCHASES = 60;
@@ -861,22 +1177,35 @@ var require_fishing_gear = __commonJS({
         return ((t ^ t >>> 14) >>> 0) / 4294967296;
       };
     }
-    function encode(lure, line) {
-      const code = (isLure(lure) ? lure : "") + ":" + (isLine(line) ? line : "");
-      return code === ":" ? "" : code;
+    var ROD_RE = /^r([1-9]|1[0-9]|2[0-4])$/;
+    function encode(lure, line, rod) {
+      const base = (isLure(lure) ? lure : "") + ":" + (isLine(line) ? line : "");
+      const r = Number.isInteger(rod) && rod > 0 && rod < rodRanks2.RANKS.length ? rod : 0;
+      if (base === ":" && !r) return "";
+      return r ? base + ":r" + r : base;
     }
     function decode(code) {
       if (typeof code !== "string" || code.length > 32) return null;
       const parts = code.split(":");
-      if (parts.length !== 2) return null;
+      if (parts.length !== 2 && parts.length !== 3) return null;
       const [lure, line] = parts;
-      if (lure && !isLure(lure) || line && !isLine(line) || !lure && !line) return null;
-      return { lure: lure || null, line: line || null };
+      if (lure && !isLure(lure) || line && !isLine(line)) return null;
+      let rod = 0;
+      if (parts.length === 3) {
+        const m = ROD_RE.exec(parts[2]);
+        if (!m) return null;
+        rod = Number(m[1]);
+      }
+      if (!lure && !line && !rod) return null;
+      return { lure: lure || null, line: line || null, rod };
     }
     function rollBoosted(seed, speciesList, baseTiers, gear) {
       const lure = gear.lure ? LURES[gear.lure] : null;
       const line = gear.line ? LINES[gear.line] : null;
-      const tiers = lure && lure.tiers || baseTiers;
+      const rod = Number.isInteger(gear.rod) && gear.rod > 0 ? gear.rod : 0;
+      const perk = rodRanks2.perksFor(rod);
+      const lureTiers = lure && lure.tiers || baseTiers;
+      const tiers = rod ? rodRanks2.shiftedTiers(lureTiers, rod) : lureTiers;
       const rand = rng(seed);
       const total = tiers.reduce((a, b) => a + b, 0);
       let pick = rand() * total;
@@ -891,8 +1220,8 @@ var require_fishing_gear = __commonJS({
       }
       const pool = speciesList.filter((s) => s.tier === tier);
       const species = pool[Math.floor(rand() * pool.length) % pool.length];
-      const span = (species.wMax - species.wMin) * (1 + (line ? line.ceiling : 0));
-      const raw = (species.wMin + rand() * span) * (lure ? lure.weightMul : 1);
+      const span = (species.wMax - species.wMin) * (1 + (line ? line.ceiling : 0) + (rod ? perk.ceiling : 0));
+      const raw = (species.wMin + rand() * span) * (lure ? lure.weightMul : 1) * (rod ? perk.weightMul : 1);
       const weight = Math.min(MAX_WEIGHT, Math.round(raw * 10) / 10);
       return { species, weight };
     }
@@ -924,7 +1253,8 @@ var require_fishing_gear = __commonJS({
     }
     function buy(g, account, itemId, requestId, now) {
       if (typeof requestId !== "string" || !RID.test(requestId)) return { status: 400, error: "Invalid purchase request" };
-      const item = isLure(itemId) ? LURES[itemId] : isLine(itemId) ? LINES[itemId] : null;
+      if (isLine(itemId)) return { status: 400, error: "Lines are retired \u2014 rod ranks upgrade your rod as you catch fish" };
+      const item = isLure(itemId) ? LURES[itemId] : null;
       if (!item) return { status: 400, error: "Unknown item" };
       const prev = g.purchases.find((p) => p && p.requestId === requestId);
       if (prev) {
@@ -6291,6 +6621,77 @@ var require_casesCatalog = __commonJS({
   }
 });
 
+// api_src/stackcade-wheel.js
+var require_stackcade_wheel = __commonJS({
+  "api_src/stackcade-wheel.js"(exports2, module2) {
+    "use strict";
+    var crypto3 = require("node:crypto");
+    var TIERS = [
+      { value: 1e3, weight: 7e3, label: "1K", kind: "cash" },
+      { value: 5e3, weight: 2e3, label: "5K", kind: "cash" },
+      { value: 25e3, weight: 700, label: "25K", kind: "big" },
+      { value: 5e4, weight: 250, label: "50K", kind: "mega" },
+      { value: 1e5, weight: 50, label: "100K", kind: "jackpot" }
+    ];
+    var VISUAL_WEDGES = [
+      { value: 1e3, label: "1K", kind: "cash" },
+      { value: 5e3, label: "5K", kind: "cash" },
+      { value: 1e3, label: "1K", kind: "cash" },
+      { value: 25e3, label: "25K", kind: "big" },
+      { value: 1e3, label: "1K", kind: "cash" },
+      { value: 5e3, label: "5K", kind: "cash" },
+      { value: 1e3, label: "1K", kind: "cash" },
+      { value: 5e4, label: "50K", kind: "mega" },
+      { value: 1e3, label: "1K", kind: "cash" },
+      { value: 1e5, label: "100K", kind: "jackpot" }
+    ];
+    var PEGS = 1e4;
+    var ENDS = [];
+    var running = 0;
+    for (const t of TIERS) {
+      running += t.weight;
+      ENDS.push(running);
+    }
+    if (running !== PEGS) throw new Error("Stackcade wheel weights must total " + PEGS);
+    var PAYOUTS = new Set(TIERS.map((t) => t.value));
+    var ET_FORMAT = new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    });
+    function easternDay2(now = Date.now()) {
+      const parts = {};
+      for (const p of ET_FORMAT.formatToParts(new Date(now))) parts[p.type] = p.value;
+      return parts.year + "-" + parts.month + "-" + parts.day;
+    }
+    function validPeg(peg) {
+      return Number.isInteger(peg) && peg >= 0 && peg < PEGS;
+    }
+    function outcome(peg) {
+      if (!validPeg(peg)) throw new Error("Invalid stackcade wheel peg");
+      let tierIdx = 0;
+      while (peg >= ENDS[tierIdx]) tierIdx++;
+      const t = TIERS[tierIdx];
+      const matching = [];
+      for (let i = 0; i < VISUAL_WEDGES.length; i++) {
+        if (VISUAL_WEDGES[i].value === t.value) matching.push(i);
+      }
+      const wedge = matching[peg % matching.length];
+      return { peg, tierIdx, wedge, kind: t.kind, label: t.label, payout: t.value };
+    }
+    function roll() {
+      return crypto3.randomInt(0, PEGS);
+    }
+    function firstPeg(value) {
+      const i = TIERS.findIndex((t) => t.value === value);
+      if (i < 0) throw new Error("Unknown stackcade wheel value");
+      return i === 0 ? 0 : ENDS[i - 1];
+    }
+    module2.exports = { TIERS, VISUAL_WEDGES, PEGS, PAYOUTS, easternDay: easternDay2, validPeg, outcome, roll, firstPeg };
+  }
+});
+
 // api_src/connect4-rules.js
 var require_connect4_rules = __commonJS({
   "api_src/connect4-rules.js"(exports2, module2) {
@@ -9820,6 +10221,1103 @@ var require_wanted_leaderboard = __commonJS({
   }
 });
 
+// api_src/plane-sim.js
+var require_plane_sim = __commonJS({
+  "api_src/plane-sim.js"(exports2, module2) {
+    "use strict";
+    var DT = 0.05;
+    var MAX_TICKS = 1600;
+    var RUNWAY_START = 0;
+    var RUNWAY_END = 1200;
+    var RUNWAY_HALF_WIDTH = 22;
+    var IDEAL_TD_START = 140;
+    var IDEAL_TD_END = 320;
+    var MAX_EVENTS = 1200;
+    function mulberry32(seed) {
+      let a = seed >>> 0 || 1;
+      return function() {
+        a |= 0;
+        a = a + 1831565813 | 0;
+        let t = Math.imul(a ^ a >>> 15, 1 | a);
+        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+        return ((t ^ t >>> 14) >>> 0) / 4294967296;
+      };
+    }
+    function clamp(v, lo, hi) {
+      return v < lo ? lo : v > hi ? hi : v;
+    }
+    function round2(v) {
+      return Math.round(v * 100) / 100;
+    }
+    function scenarioFromSeed(seed) {
+      const rng = mulberry32(seed);
+      const dir = rng() < 0.5 ? -1 : 1;
+      const crosswind = round2(dir * (1.2 + rng() * 6.3));
+      const gustAmp = round2(0.4 + rng() * 1.6);
+      const gustFreq = round2(0.35 + rng() * 0.45);
+      const gustPhase = round2(rng() * Math.PI * 2);
+      const startAlt = Math.round(165 + rng() * 35);
+      const startLateral = round2((rng() - 0.5) * 26);
+      const startSpeed = Math.round(66 + rng() * 6);
+      return {
+        seed: seed >>> 0,
+        crosswind,
+        gustAmp,
+        gustFreq,
+        gustPhase,
+        startAlt,
+        startLateral,
+        startSpeed
+      };
+    }
+    function initialState(scenario) {
+      return {
+        tick: 0,
+        x: -1750,
+        // meters from threshold
+        alt: scenario.startAlt,
+        lateral: scenario.startLateral,
+        speed: scenario.startSpeed,
+        vz: -3.2,
+        // m/s vertical velocity (negative = descending)
+        pitch: -1.5,
+        // degrees (-15..+18)
+        bank: 0,
+        // degrees (-20..+20)
+        throttle: 0.48,
+        // 0..1
+        flaps: 1,
+        // 0, 1, 2
+        gear: false,
+        stalled: false,
+        landed: false,
+        crashed: false,
+        reason: ""
+      };
+    }
+    function stepPlane(state, ctrl, scenario) {
+      if (state.landed || state.crashed) return state;
+      const t = state.tick * DT;
+      const throttle = clamp(ctrl.throttle, 0, 1);
+      const targetPitch = clamp(ctrl.pitch, -14, 18);
+      const targetBank = clamp(ctrl.bank, -20, 20);
+      const flaps = ctrl.flaps === 2 ? 2 : ctrl.flaps === 1 ? 1 : 0;
+      const gear = Boolean(ctrl.gear);
+      const pitch = state.pitch + (targetPitch - state.pitch) * 0.22;
+      const bank = state.bank + (targetBank - state.bank) * 0.22;
+      const stallSpeed = 44 - flaps * 5.5;
+      const stalled = state.speed < stallSpeed;
+      const groundEffect = state.alt < 10 ? (10 - state.alt) / 10 * 0.65 : 0;
+      const thrust = throttle * 7.8;
+      const baseDrag = 52e-5 * state.speed * state.speed;
+      const flapDrag = flaps * 0.55;
+      const gearDrag = gear ? 0.65 : 0;
+      const pitchGravity = -9.81 * Math.sin(pitch * Math.PI / 180) * 0.55;
+      const accel = thrust - baseDrag - flapDrag - gearDrag + pitchGravity;
+      const speed = clamp(state.speed + accel * DT, 22, 105);
+      const liftFactor = clamp((speed - stallSpeed + 8) / 28, 0.15, 1.55);
+      const climbTarget = stalled ? -8.8 : (pitch * 0.52 + flaps * 0.55 - 3.1) * liftFactor + groundEffect - (gear ? 0.55 : 0);
+      const vz = state.vz + (climbTarget - state.vz) * 0.18;
+      const windNow = scenario.crosswind + Math.sin(t * scenario.gustFreq + scenario.gustPhase) * scenario.gustAmp;
+      const bankSlip = Math.sin(bank * Math.PI / 180) * speed * 0.38;
+      const windFactor = state.alt < 6 ? 0.55 : 0.82;
+      const vLat = bankSlip + windNow * windFactor;
+      const nextX = state.x + speed * DT;
+      const nextAlt = state.alt + vz * DT;
+      const nextLat = state.lateral + vLat * DT;
+      const next = {
+        tick: state.tick + 1,
+        x: nextX,
+        alt: nextAlt,
+        lateral: nextLat,
+        speed,
+        vz,
+        pitch,
+        bank,
+        throttle,
+        flaps,
+        gear,
+        stalled,
+        landed: false,
+        crashed: false,
+        reason: ""
+      };
+      if (next.x > RUNWAY_END + 250) {
+        next.crashed = true;
+        next.reason = "Missed approach (flew past runway)";
+        return next;
+      }
+      if (next.alt <= 0) {
+        next.alt = 0;
+        const sinkRate = Math.max(0, -next.vz);
+        if (!next.gear) {
+          next.crashed = true;
+          next.reason = "Gear-up belly landing!";
+        } else if (next.x < RUNWAY_START - 10) {
+          next.crashed = true;
+          next.reason = "Touched down short of runway";
+        } else if (next.x > RUNWAY_END - 20) {
+          next.crashed = true;
+          next.reason = "Runway overrun";
+        } else if (Math.abs(next.lateral) > RUNWAY_HALF_WIDTH) {
+          next.crashed = true;
+          next.reason = "Off-runway touchdown";
+        } else if (sinkRate > 5.8) {
+          next.crashed = true;
+          next.reason = "Hard crash landing (" + sinkRate.toFixed(1) + " m/s sink)";
+        } else if (next.speed > 86) {
+          next.crashed = true;
+          next.reason = "Touchdown too fast (" + Math.round(next.speed * 1.944) + " kts)";
+        } else if (next.speed < 30) {
+          next.crashed = true;
+          next.reason = "Stalled on touchdown";
+        } else if (next.pitch < -4.5) {
+          next.crashed = true;
+          next.reason = "Nose-gear first impact";
+        } else if (Math.abs(next.bank) > 12) {
+          next.crashed = true;
+          next.reason = "Wing strike (banked " + Math.round(Math.abs(next.bank)) + "\xB0)";
+        } else {
+          next.landed = true;
+          next.reason = "Safe touchdown";
+        }
+      }
+      return next;
+    }
+    function gradeTouchdown(state) {
+      if (!state.landed || state.crashed) {
+        return {
+          score: 0,
+          grade: "CRASH",
+          sinkRate: round2(Math.max(0, -state.vz)),
+          speedKts: Math.round(state.speed * 1.944),
+          centerline: round2(Math.abs(state.lateral)),
+          touchdownX: Math.round(state.x),
+          gearDown: Boolean(state.gear),
+          breakdown: { sink: 0, center: 0, zone: 0, speed: 0 }
+        };
+      }
+      const sinkRate = Math.max(0, -state.vz);
+      const sinkScore = Math.round(320 * clamp(1 - Math.max(0, sinkRate - 0.9) / 4.9, 0, 1));
+      const absLat = Math.abs(state.lateral);
+      const centerScore = Math.round(260 * clamp(1 - Math.max(0, absLat - 1.2) / 20.8, 0, 1));
+      let zoneDist = 0;
+      if (state.x < IDEAL_TD_START) zoneDist = IDEAL_TD_START - state.x;
+      else if (state.x > IDEAL_TD_END) zoneDist = state.x - IDEAL_TD_END;
+      const zoneScore = Math.round(240 * clamp(1 - zoneDist / 380, 0, 1));
+      let speedPenalty = 0;
+      if (state.speed < 48) speedPenalty = (48 - state.speed) / 18;
+      else if (state.speed > 62) speedPenalty = (state.speed - 62) / 24;
+      let flarePenalty = 0;
+      if (state.pitch < 1.5) flarePenalty = (1.5 - state.pitch) / 8;
+      else if (state.pitch > 8.5) flarePenalty = (state.pitch - 8.5) / 10;
+      const speedScore = Math.round(180 * clamp(1 - speedPenalty * 0.65 - flarePenalty * 0.35, 0, 1));
+      const score = clamp(sinkScore + centerScore + zoneScore + speedScore, 100, 1e3);
+      const grade = score >= 900 ? "BUTTER" : score >= 760 ? "SMOOTH" : score >= 580 ? "FIRM" : "ROUGH";
+      return {
+        score,
+        grade,
+        sinkRate: round2(sinkRate),
+        speedKts: Math.round(state.speed * 1.944),
+        centerline: round2(absLat),
+        touchdownX: Math.round(state.x),
+        gearDown: true,
+        breakdown: { sink: sinkScore, center: centerScore, zone: zoneScore, speed: speedScore }
+      };
+    }
+    function replayPlane(seed, events) {
+      if (!Number.isInteger(seed) || seed < 0 || seed > 4294967295) return { ok: false, error: "Invalid seed" };
+      if (!Array.isArray(events) || events.length > MAX_EVENTS) return { ok: false, error: "Invalid input log" };
+      let lastTick = -1;
+      for (const ev of events) {
+        if (!Array.isArray(ev) || ev.length !== 6) return { ok: false, error: "Malformed input event" };
+        const [tick, thr, pitch, bank, flaps, gear] = ev;
+        if (!Number.isInteger(tick) || tick < 0 || tick >= MAX_TICKS || tick < lastTick) return { ok: false, error: "Invalid event tick" };
+        if (typeof thr !== "number" || !Number.isFinite(thr) || thr < 0 || thr > 100) return { ok: false, error: "Invalid throttle" };
+        if (typeof pitch !== "number" || !Number.isFinite(pitch) || pitch < -14 || pitch > 18) return { ok: false, error: "Invalid pitch" };
+        if (typeof bank !== "number" || !Number.isFinite(bank) || bank < -20 || bank > 20) return { ok: false, error: "Invalid bank" };
+        if (flaps !== 0 && flaps !== 1 && flaps !== 2) return { ok: false, error: "Invalid flaps" };
+        if (gear !== 0 && gear !== 1) return { ok: false, error: "Invalid gear" };
+        lastTick = tick;
+      }
+      const scenario = scenarioFromSeed(seed);
+      let state = initialState(scenario);
+      const ctrl = { throttle: state.throttle, pitch: state.pitch, bank: state.bank, flaps: state.flaps, gear: state.gear };
+      let evIdx = 0;
+      while (!state.landed && !state.crashed && state.tick < MAX_TICKS) {
+        while (evIdx < events.length && events[evIdx][0] === state.tick) {
+          const ev = events[evIdx];
+          ctrl.throttle = ev[1] / 100;
+          ctrl.pitch = ev[2];
+          ctrl.bank = ev[3];
+          ctrl.flaps = ev[4];
+          ctrl.gear = ev[5] === 1;
+          evIdx++;
+        }
+        state = stepPlane(state, ctrl, scenario);
+      }
+      if (!state.landed && !state.crashed) {
+        state.crashed = true;
+        state.reason = "Approach timed out";
+      }
+      const result = gradeTouchdown(state);
+      return {
+        ok: true,
+        landed: state.landed,
+        crashed: state.crashed,
+        reason: state.reason,
+        durationSec: round2(state.tick * DT),
+        crosswind: scenario.crosswind,
+        ...result
+      };
+    }
+    module2.exports = {
+      DT,
+      MAX_TICKS,
+      RUNWAY_START,
+      RUNWAY_END,
+      RUNWAY_HALF_WIDTH,
+      IDEAL_TD_START,
+      IDEAL_TD_END,
+      scenarioFromSeed,
+      initialState,
+      stepPlane,
+      gradeTouchdown,
+      replayPlane
+    };
+  }
+});
+
+// api_src/plane-leaderboard.js
+var require_plane_leaderboard = __commonJS({
+  "api_src/plane-leaderboard.js"(exports2, module2) {
+    var crypto3 = require("node:crypto");
+    var { getVercelOidcToken: getVercelOidcToken3 } = require_dist2();
+    var arcade = require_arcade_rewards();
+    var planeSim = require_plane_sim();
+    var MAX_BODY_BYTES2 = 48 * 1024;
+    var RUN_TOKEN_MAX_AGE_MS = 30 * 60 * 1e3;
+    var MAX_USED_RUNS = 5e3;
+    var ALLOWED_ORIGINS2 = /* @__PURE__ */ new Set(["https://thestackisback.com", "https://www.thestackisback.com"]);
+    var KNOWN_NAMES = ["Kirsten", "Kermie", "Mattio", "Chin", "Coach Sully", "Ryan", "Norm", "Ian", "Doof", "Izzi"];
+    var DRIVE_BASE = "https://api.vercel.com/v1/drives/";
+    var DRIVE_QUERY2 = "?projectId=prj_AkyUI80LU8w1eZZ655FIALS9TkiW&teamId=team_Vra1u7CvdZX7nEJtdhj7rIxy";
+    var DRIVE_NAME = "the-stack-flappy";
+    var FILE_PATH = "/plane_leaderboard.json";
+    var StorageUnavailable2 = class extends Error {
+      constructor(message) {
+        super(message);
+        this.storage = true;
+      }
+    };
+    function cleanName(value) {
+      if (typeof value !== "string") return "";
+      const trimmed = value.normalize("NFKC").replace(/\s+/g, " ").trim();
+      return KNOWN_NAMES.find((n) => n.toLowerCase() === trimmed.toLowerCase()) || "";
+    }
+    function compare(a, b) {
+      return b.score - a.score || (b.landings || 0) - (a.landings || 0) || String(a.updatedAt).localeCompare(String(b.updatedAt)) || a.player.localeCompare(b.player);
+    }
+    function normalize(entries) {
+      return [...entries].sort(compare);
+    }
+    function signingKey() {
+      const val = process.env.STACK_SIGNING_SECRET;
+      if (!val) throw new Error("STACK_SIGNING_SECRET is not set");
+      return val;
+    }
+    function b64url2(buf) {
+      return Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+    function fromB64url(text) {
+      return Buffer.from(String(text).replace(/-/g, "+").replace(/_/g, "/"), "base64");
+    }
+    function safeEqual2(left, right) {
+      const a = Buffer.from(String(left)), b = Buffer.from(String(right));
+      return a.length === b.length && crypto3.timingSafeEqual(a, b);
+    }
+    function runSig(key, payload) {
+      return b64url2(crypto3.createHmac("sha256", "stack-plane-run-v1:" + key).update(payload).digest());
+    }
+    function issueRunToken(seed, owner) {
+      const payload = b64url2(JSON.stringify({ game: "plane", seed, startedAt: Date.now(), nonce: crypto3.randomBytes(12).toString("hex"), ...owner ? { owner } : {} }));
+      return payload + "." + runSig(signingKey(), payload);
+    }
+    function readRunToken(token) {
+      if (typeof token !== "string" || token.length > 512) return null;
+      const parts = token.split(".");
+      if (parts.length !== 2) return null;
+      if (!safeEqual2(runSig(signingKey(), parts[0]), parts[1])) return null;
+      try {
+        const p = JSON.parse(fromB64url(parts[0]).toString("utf8"));
+        if (!p || p.game !== "plane" || !Number.isInteger(p.seed) || !Number.isFinite(p.startedAt) || typeof p.nonce !== "string" || !p.nonce) return null;
+        return p;
+      } catch {
+        return null;
+      }
+    }
+    function headerValue2(req, name) {
+      const headers = req.headers || {};
+      let raw = headers[name];
+      if (raw === void 0) {
+        const key = Object.keys(headers).find((k) => k.toLowerCase() === name);
+        raw = key ? headers[key] : void 0;
+      }
+      return Array.isArray(raw) ? raw[0] : raw;
+    }
+    function originAllowed2(req) {
+      const origin = headerValue2(req, "origin");
+      return typeof origin === "string" && ALLOWED_ORIGINS2.has(origin.trim());
+    }
+    function clientIp2(req) {
+      const pick = (name) => {
+        const r = headerValue2(req, name);
+        return typeof r === "string" ? r.trim() : "";
+      };
+      const valid = (ip) => ip && ip.length <= 64 && /^[0-9a-fA-F:.]+$/.test(ip) ? ip : "";
+      const lastHop = (v) => {
+        const h = v.split(",").map((p) => p.trim()).filter(Boolean);
+        return h.length ? h[h.length - 1] : "";
+      };
+      return valid(pick("x-real-ip")) || valid(lastHop(pick("x-vercel-forwarded-for"))) || valid(lastHop(pick("x-forwarded-for"))) || "unknown";
+    }
+    function driveSleep2(ms) {
+      return new Promise((r) => setTimeout(r, ms));
+    }
+    async function driveAuth2() {
+      let oidc = "";
+      try {
+        oidc = await getVercelOidcToken3();
+      } catch (err) {
+        throw new StorageUnavailable2("Drive auth unavailable: " + (err && err.message));
+      }
+      if (!oidc) throw new StorageUnavailable2("Drive auth unavailable (no OIDC token)");
+      return { Authorization: "Bearer " + oidc };
+    }
+    function driveUrl(op) {
+      return DRIVE_BASE + DRIVE_NAME + "/fs/" + op + DRIVE_QUERY2;
+    }
+    async function driveFlush2() {
+      for (let i = 0; i < 4; i++) {
+        const res = await fetch(driveUrl("flush"), { method: "POST", headers: await driveAuth2() });
+        if (res.ok) {
+          const d = await res.json();
+          return d && d.revision ? d.revision : null;
+        }
+        if (![409, 423, 429, 503].includes(res.status)) throw new StorageUnavailable2("Drive flush failed: " + res.status);
+        await driveSleep2(150 * (i + 1));
+      }
+      throw new StorageUnavailable2("Drive busy");
+    }
+    async function driveRead2() {
+      const res = await fetch(driveUrl("read") + "&path=" + encodeURIComponent(FILE_PATH), { headers: await driveAuth2(), cache: "no-store" });
+      if (res.status === 404) {
+        let revision = res.headers.get("drive-revision");
+        if (!revision) revision = await driveFlush2();
+        return { status: 404, revision, text: "" };
+      }
+      if (!res.ok) throw new StorageUnavailable2("Drive read failed: " + res.status);
+      return { status: 200, revision: res.headers.get("drive-revision"), text: await res.text() };
+    }
+    async function driveReadFresh2() {
+      const waits = [0, 300, 600, 1e3, 1500, 2e3];
+      let head = null, r = null;
+      for (const w of waits) {
+        if (w) await driveSleep2(w);
+        head = await driveFlush2();
+        r = await driveRead2();
+        if (!head || r.revision === head) return r;
+      }
+      throw new StorageUnavailable2("Drive read behind head");
+    }
+    async function driveWrite2(text, revision) {
+      let url = driveUrl("write") + "&path=" + encodeURIComponent(FILE_PATH);
+      if (revision) url += "&ifRevision=" + encodeURIComponent(revision);
+      const res = await fetch(url, { method: "POST", headers: { ...await driveAuth2(), "Content-Type": "application/octet-stream" }, body: text });
+      if (res.status === 409) {
+        let info = "";
+        try {
+          info = await res.text();
+        } catch {
+        }
+        try {
+          const p = JSON.parse(info);
+          if (p && (p.pending === true || p.error && p.error.pending === true)) await driveFlush2();
+        } catch {
+        }
+        return false;
+      }
+      if (!res.ok) throw new StorageUnavailable2("Drive write failed: " + res.status);
+      await driveFlush2();
+      return true;
+    }
+    var getCache2 = null;
+    async function loadDoc(fresh) {
+      const r = fresh ? await driveReadFresh2() : await driveRead2();
+      if (r.status === 404) return { entries: [], usedRuns: [], revision: r.revision };
+      let parsed;
+      try {
+        parsed = JSON.parse(r.text);
+      } catch {
+        throw new StorageUnavailable2("Plane leaderboard unreadable");
+      }
+      if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.entries)) throw new StorageUnavailable2("Plane leaderboard invalid");
+      return { entries: parsed.entries, usedRuns: Array.isArray(parsed.usedRuns) ? parsed.usedRuns : [], revision: r.revision };
+    }
+    async function updateDoc(mutate) {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const loaded = await loadDoc(true);
+        const result = await mutate(loaded);
+        if (result.write === void 0) return result;
+        const ok = await driveWrite2(JSON.stringify(result.write), loaded.revision);
+        if (ok) {
+          getCache2 = null;
+          return result;
+        }
+        await driveSleep2(80 + Math.floor(Math.random() * 160));
+      }
+      throw new StorageUnavailable2("Drive busy, try again");
+    }
+    var getHits2 = /* @__PURE__ */ new Map();
+    var postHits = /* @__PURE__ */ new Map();
+    function rateLimit(map, req, limit) {
+      const now = Date.now();
+      if (map.size > 5e3) {
+        for (const [k, row2] of map) if (now - row2.start >= 6e4) map.delete(k);
+      }
+      const ip = clientIp2(req);
+      let row = map.get(ip);
+      if (!row || now - row.start >= 6e4) {
+        row = { start: now, count: 0 };
+        map.set(ip, row);
+      }
+      row.count += 1;
+      return row.count > limit;
+    }
+    function send2(res, status, payload) {
+      res.statusCode = status;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      res.end(JSON.stringify(payload));
+    }
+    async function readBody(req) {
+      if (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body)) return req.body;
+      if (Buffer.isBuffer(req.body)) {
+        if (req.body.length > MAX_BODY_BYTES2) throw new Error("Body too large");
+        return JSON.parse(req.body.toString("utf8") || "{}");
+      }
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > MAX_BODY_BYTES2) throw new Error("Body too large");
+        chunks.push(chunk);
+      }
+      return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+    }
+    module2.exports = async function handler2(req, res) {
+      try {
+        if (req.method === "GET") {
+          if (rateLimit(getHits2, req, 120)) return send2(res, 429, { ok: false, error: "Too many requests" });
+          if (getCache2 && Date.now() - getCache2.at < 5e3) return send2(res, 200, getCache2.body);
+          const doc = await loadDoc(false);
+          const body2 = { ok: true, entries: normalize(doc.entries) };
+          getCache2 = { at: Date.now(), body: body2 };
+          return send2(res, 200, body2);
+        }
+        if (req.method !== "POST") return send2(res, 405, { ok: false, error: "Method not allowed" });
+        const ctx = arcade.contextOf(req);
+        if (!ctx && !originAllowed2(req)) return send2(res, 403, { ok: false, error: "Forbidden origin" });
+        if (!ctx && rateLimit(postHits, req, 30)) return send2(res, 429, { ok: false, error: "Too many requests" });
+        let body;
+        try {
+          body = await readBody(req);
+        } catch {
+          return send2(res, 400, { ok: false, error: "Invalid request body" });
+        }
+        const action = body && body.action;
+        if (action === "start") {
+          const seed = crypto3.randomInt(1, 2147483647);
+          const owner = arcade.sessionOwner(req);
+          const runToken = issueRunToken(seed, owner);
+          return send2(res, 200, { ok: true, seed, runToken, scenario: planeSim.scenarioFromSeed(seed) });
+        }
+        if (action !== "submit") return send2(res, 400, { ok: false, error: "Unknown action" });
+        const player = ctx ? ctx.player : cleanName(body.player);
+        if (!player) return send2(res, 400, { ok: false, error: "Choose a valid Stacker" });
+        const run = readRunToken(body.runToken);
+        if (!run) return send2(res, 400, { ok: false, error: "Invalid or expired flight token" });
+        if (Date.now() - run.startedAt > RUN_TOKEN_MAX_AGE_MS) return send2(res, 400, { ok: false, error: "Flight token expired" });
+        if (arcade.ownerMismatch(ctx, run)) return send2(res, 403, { ok: false, error: "Session mismatch" });
+        const replay = planeSim.replayPlane(run.seed, body.events);
+        if (!replay.ok) return send2(res, 400, { ok: false, error: replay.error || "Invalid flight replay" });
+        const score = replay.score;
+        const now = Date.now();
+        const runId = "plane-" + run.nonce;
+        const out = await updateDoc((loaded) => {
+          const prior = loaded.usedRuns.find((u) => u && u.id === runId);
+          if (prior) {
+            if (ctx && prior.sc) ctx.claim = { nonce: run.nonce, startedAt: run.startedAt, sc: prior.sc };
+            return { duplicate: true, entries: normalize(loaded.entries), entry: loaded.entries.find((e) => e.player === player) || null };
+          }
+          const before = normalize(loaded.entries);
+          let entries = loaded.entries.slice();
+          const idx = entries.findIndex((e) => e.player.toLowerCase() === player.toLowerCase());
+          const prev = idx >= 0 ? entries[idx] : null;
+          const improved = score > 0 && (!prev || score > prev.score);
+          const nowIso2 = new Date(now).toISOString();
+          const nextEntry = prev ? {
+            ...prev,
+            score: improved ? score : prev.score,
+            grade: improved ? replay.grade : prev.grade,
+            sinkRate: improved ? replay.sinkRate : prev.sinkRate,
+            centerline: improved ? replay.centerline : prev.centerline,
+            landings: (prev.landings || 0) + (replay.landed ? 1 : 0),
+            updatedAt: improved ? nowIso2 : prev.updatedAt
+          } : score > 0 ? {
+            id: "plane-" + player.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+            player,
+            score,
+            grade: replay.grade,
+            sinkRate: replay.sinkRate,
+            centerline: replay.centerline,
+            landings: replay.landed ? 1 : 0,
+            updatedAt: nowIso2
+          } : null;
+          if (nextEntry) {
+            if (idx >= 0) entries[idx] = nextEntry;
+            else entries.push(nextEntry);
+          }
+          const after = normalize(entries);
+          const sc = ctx ? arcade.receipt(ctx, "plane", { score }, before, after, "score") : null;
+          if (ctx) ctx.claim = { nonce: run.nonce, startedAt: run.startedAt, sc };
+          const usedRuns = loaded.usedRuns.filter((u) => u && typeof u.id === "string" && Number.isFinite(u.at) && now - u.at < RUN_TOKEN_MAX_AGE_MS * 2);
+          usedRuns.push({ id: runId, at: now, ...sc ? { sc } : {} });
+          const trimmedUsed = usedRuns.slice(-MAX_USED_RUNS);
+          return {
+            duplicate: false,
+            improved,
+            entry: nextEntry,
+            entries: after,
+            write: { entries: after, usedRuns: trimmedUsed }
+          };
+        });
+        return send2(res, 200, {
+          ok: true,
+          duplicate: Boolean(out.duplicate),
+          improved: Boolean(out.improved),
+          score,
+          replay,
+          entry: out.entry,
+          entries: out.entries
+        });
+      } catch (err) {
+        console.error("plane-leaderboard error:", err && err.message);
+        if (!res.headersSent) {
+          send2(res, err && err.storage ? 503 : 500, { ok: false, error: err && err.storage ? "Storage temporarily unavailable" : "Server error" });
+        }
+      }
+    };
+  }
+});
+
+// api_src/golf-sim.js
+var require_golf_sim = __commonJS({
+  "api_src/golf-sim.js"(exports2, module2) {
+    "use strict";
+    var BALLS_PER_ROUND = 10;
+    var CLUBS = {
+      driver: { id: "driver", name: "Driver", maxCarry: 262, rollFactor: 0.12, launchDeg: 11.5, dispersion: 22, windSens: 1.05 },
+      wood3: { id: "wood3", name: "3-Wood", maxCarry: 226, rollFactor: 0.1, launchDeg: 14.5, dispersion: 18, windSens: 1 },
+      iron5: { id: "iron5", name: "5-Iron", maxCarry: 188, rollFactor: 0.075, launchDeg: 19, dispersion: 14, windSens: 0.95 },
+      iron8: { id: "iron8", name: "8-Iron", maxCarry: 148, rollFactor: 0.05, launchDeg: 26, dispersion: 11, windSens: 0.85 },
+      wedge: { id: "wedge", name: "Wedge", maxCarry: 106, rollFactor: 0.025, launchDeg: 36, dispersion: 8, windSens: 0.72 }
+    };
+    var CLUB_IDS = Object.keys(CLUBS);
+    function mulberry32(seed) {
+      let a = seed >>> 0 || 1;
+      return function() {
+        a |= 0;
+        a = a + 1831565813 | 0;
+        let t = Math.imul(a ^ a >>> 15, 1 | a);
+        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+        return ((t ^ t >>> 14) >>> 0) / 4294967296;
+      };
+    }
+    function clamp(v, lo, hi) {
+      return v < lo ? lo : v > hi ? hi : v;
+    }
+    function round1(v) {
+      return Math.round(v * 10) / 10;
+    }
+    function generateTargets(seed) {
+      const rng = mulberry32(seed);
+      const bands = [
+        [72, 102],
+        [115, 148],
+        [155, 188],
+        [195, 230],
+        [235, 276],
+        [80, 112],
+        [130, 165],
+        [172, 208],
+        [215, 255],
+        [140, 265]
+      ];
+      const targets = [];
+      for (let i = 0; i < BALLS_PER_ROUND; i++) {
+        const [lo, hi] = bands[i];
+        const dist = Math.round(lo + rng() * (hi - lo));
+        const offsetX = Math.round((rng() - 0.5) * 34);
+        const greenRadius = dist < 130 ? 12 : dist < 200 ? 15 : 18;
+        const windSpeed = round1(1 + rng() * 13);
+        const windDirDeg = Math.round(rng() * 360);
+        targets.push({
+          ball: i + 1,
+          dist,
+          offsetX,
+          greenRadius,
+          windSpeed,
+          windDirDeg
+        });
+      }
+      return targets;
+    }
+    function simulateShot(target, shot) {
+      const club = CLUBS[shot.club];
+      if (!club) throw new Error("Unknown club");
+      const aimDeg = clamp(shot.aimDeg, -25, 25);
+      const power = clamp(shot.power, 0.15, 1.05);
+      const accuracy = clamp(shot.accuracy, -1, 1);
+      const strikeQuality = 1 - Math.abs(accuracy) * 0.16;
+      const baseCarry = club.maxCarry * power * strikeQuality;
+      const windRad = target.windDirDeg * Math.PI / 180;
+      const windTail = Math.cos(windRad) * target.windSpeed;
+      const windCross = Math.sin(windRad) * target.windSpeed;
+      const carryDist = Math.max(12, baseCarry + windTail * 1.15 * club.windSens * (power * 0.8 + 0.2));
+      const rollDist = Math.max(1, carryDist * club.rollFactor * clamp(1 + windTail * 0.015, 0.7, 1.3));
+      const totalDist = carryDist + rollDist;
+      const aimRad = aimDeg * Math.PI / 180;
+      const lateralAim = Math.sin(aimRad) * totalDist;
+      const forwardDist = Math.cos(aimRad) * totalDist;
+      const curveDrift = accuracy * club.dispersion * (0.45 + 0.55 * power);
+      const windDrift = windCross * 1.25 * club.windSens * (carryDist / 160);
+      const landX = round1(lateralAim + curveDrift + windDrift);
+      const landY = round1(forwardDist);
+      const dx = landX - target.offsetX;
+      const dy = landY - target.dist;
+      const proximity = round1(Math.hypot(dx, dy));
+      const onGreen = proximity <= target.greenRadius;
+      let points = 0;
+      let label = "Miss";
+      if (proximity <= 2.5) {
+        points = 150;
+        label = "PIN SEEKER!";
+      } else if (onGreen) {
+        const ratio = 1 - (proximity - 2.5) / Math.max(1, target.greenRadius - 2.5);
+        points = Math.round(95 + ratio * 53);
+        label = proximity <= 6 ? "Tight!" : "On Green";
+      } else if (proximity <= 45) {
+        const ratio = 1 - (proximity - target.greenRadius) / Math.max(1, 45 - target.greenRadius);
+        points = Math.round(10 + ratio * 80);
+        label = proximity <= 24 ? "Fringe" : "Rough";
+      } else {
+        points = Math.max(0, Math.round(8 * clamp(1 - (proximity - 45) / 60, 0, 1)));
+        label = "Way Off";
+      }
+      return {
+        ball: target.ball,
+        club: club.id,
+        carry: round1(carryDist),
+        roll: round1(rollDist),
+        total: round1(totalDist),
+        landX,
+        landY,
+        proximity,
+        onGreen,
+        points,
+        label
+      };
+    }
+    function replayGolfRound(seed, shots) {
+      if (!Number.isInteger(seed) || seed < 0 || seed > 4294967295) return { ok: false, error: "Invalid seed" };
+      if (!Array.isArray(shots) || shots.length !== BALLS_PER_ROUND) return { ok: false, error: "Round must have 10 shots" };
+      const targets = generateTargets(seed);
+      const balls = [];
+      let score = 0;
+      let greensHit = 0;
+      let bestShot = 0;
+      let proxSum = 0;
+      let totalCarry = 0;
+      for (let i = 0; i < BALLS_PER_ROUND; i++) {
+        const s = shots[i];
+        if (!s || typeof s !== "object") return { ok: false, error: "Invalid shot " + (i + 1) };
+        if (typeof s.club !== "string" || !Object.prototype.hasOwnProperty.call(CLUBS, s.club)) return { ok: false, error: "Invalid club" };
+        if (typeof s.aimDeg !== "number" || !Number.isFinite(s.aimDeg) || s.aimDeg < -25 || s.aimDeg > 25) return { ok: false, error: "Invalid aim" };
+        if (typeof s.power !== "number" || !Number.isFinite(s.power) || s.power < 0.15 || s.power > 1.05) return { ok: false, error: "Invalid power" };
+        if (typeof s.accuracy !== "number" || !Number.isFinite(s.accuracy) || s.accuracy < -1 || s.accuracy > 1) return { ok: false, error: "Invalid accuracy" };
+        const res = simulateShot(targets[i], s);
+        balls.push(res);
+        score += res.points;
+        if (res.onGreen) greensHit++;
+        if (res.points > bestShot) bestShot = res.points;
+        proxSum += res.proximity;
+        totalCarry += res.carry;
+      }
+      return {
+        ok: true,
+        score,
+        greensHit,
+        bestShot,
+        avgProximity: round1(proxSum / BALLS_PER_ROUND),
+        totalCarry: Math.round(totalCarry),
+        balls
+      };
+    }
+    module2.exports = {
+      BALLS_PER_ROUND,
+      CLUBS,
+      CLUB_IDS,
+      generateTargets,
+      simulateShot,
+      replayGolfRound
+    };
+  }
+});
+
+// api_src/golf-leaderboard.js
+var require_golf_leaderboard = __commonJS({
+  "api_src/golf-leaderboard.js"(exports2, module2) {
+    var crypto3 = require("node:crypto");
+    var { getVercelOidcToken: getVercelOidcToken3 } = require_dist2();
+    var arcade = require_arcade_rewards();
+    var golfSim = require_golf_sim();
+    var MAX_BODY_BYTES2 = 16 * 1024;
+    var RUN_TOKEN_MAX_AGE_MS = 60 * 60 * 1e3;
+    var MAX_USED_RUNS = 5e3;
+    var ALLOWED_ORIGINS2 = /* @__PURE__ */ new Set(["https://thestackisback.com", "https://www.thestackisback.com"]);
+    var KNOWN_NAMES = ["Kirsten", "Kermie", "Mattio", "Chin", "Coach Sully", "Ryan", "Norm", "Ian", "Doof", "Izzi"];
+    var DRIVE_BASE = "https://api.vercel.com/v1/drives/";
+    var DRIVE_QUERY2 = "?projectId=prj_AkyUI80LU8w1eZZ655FIALS9TkiW&teamId=team_Vra1u7CvdZX7nEJtdhj7rIxy";
+    var DRIVE_NAME = "the-stack-flappy";
+    var FILE_PATH = "/golf_leaderboard.json";
+    var StorageUnavailable2 = class extends Error {
+      constructor(message) {
+        super(message);
+        this.storage = true;
+      }
+    };
+    function cleanName(value) {
+      if (typeof value !== "string") return "";
+      const trimmed = value.normalize("NFKC").replace(/\s+/g, " ").trim();
+      return KNOWN_NAMES.find((n) => n.toLowerCase() === trimmed.toLowerCase()) || "";
+    }
+    function compare(a, b) {
+      return b.score - a.score || (b.greensHit || 0) - (a.greensHit || 0) || String(a.updatedAt).localeCompare(String(b.updatedAt)) || a.player.localeCompare(b.player);
+    }
+    function normalize(entries) {
+      return [...entries].sort(compare);
+    }
+    function signingKey() {
+      const val = process.env.STACK_SIGNING_SECRET;
+      if (!val) throw new Error("STACK_SIGNING_SECRET is not set");
+      return val;
+    }
+    function b64url2(buf) {
+      return Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+    function fromB64url(text) {
+      return Buffer.from(String(text).replace(/-/g, "+").replace(/_/g, "/"), "base64");
+    }
+    function safeEqual2(left, right) {
+      const a = Buffer.from(String(left)), b = Buffer.from(String(right));
+      return a.length === b.length && crypto3.timingSafeEqual(a, b);
+    }
+    function runSig(key, payload) {
+      return b64url2(crypto3.createHmac("sha256", "stack-golf-run-v1:" + key).update(payload).digest());
+    }
+    function issueRunToken(seed, owner) {
+      const payload = b64url2(JSON.stringify({ game: "golf", seed, startedAt: Date.now(), nonce: crypto3.randomBytes(12).toString("hex"), ...owner ? { owner } : {} }));
+      return payload + "." + runSig(signingKey(), payload);
+    }
+    function readRunToken(token) {
+      if (typeof token !== "string" || token.length > 512) return null;
+      const parts = token.split(".");
+      if (parts.length !== 2) return null;
+      if (!safeEqual2(runSig(signingKey(), parts[0]), parts[1])) return null;
+      try {
+        const p = JSON.parse(fromB64url(parts[0]).toString("utf8"));
+        if (!p || p.game !== "golf" || !Number.isInteger(p.seed) || !Number.isFinite(p.startedAt) || typeof p.nonce !== "string" || !p.nonce) return null;
+        return p;
+      } catch {
+        return null;
+      }
+    }
+    function headerValue2(req, name) {
+      const headers = req.headers || {};
+      let raw = headers[name];
+      if (raw === void 0) {
+        const key = Object.keys(headers).find((k) => k.toLowerCase() === name);
+        raw = key ? headers[key] : void 0;
+      }
+      return Array.isArray(raw) ? raw[0] : raw;
+    }
+    function originAllowed2(req) {
+      const origin = headerValue2(req, "origin");
+      return typeof origin === "string" && ALLOWED_ORIGINS2.has(origin.trim());
+    }
+    function clientIp2(req) {
+      const pick = (name) => {
+        const r = headerValue2(req, name);
+        return typeof r === "string" ? r.trim() : "";
+      };
+      const valid = (ip) => ip && ip.length <= 64 && /^[0-9a-fA-F:.]+$/.test(ip) ? ip : "";
+      const lastHop = (v) => {
+        const h = v.split(",").map((p) => p.trim()).filter(Boolean);
+        return h.length ? h[h.length - 1] : "";
+      };
+      return valid(pick("x-real-ip")) || valid(lastHop(pick("x-vercel-forwarded-for"))) || valid(lastHop(pick("x-forwarded-for"))) || "unknown";
+    }
+    function driveSleep2(ms) {
+      return new Promise((r) => setTimeout(r, ms));
+    }
+    async function driveAuth2() {
+      let oidc = "";
+      try {
+        oidc = await getVercelOidcToken3();
+      } catch (err) {
+        throw new StorageUnavailable2("Drive auth unavailable: " + (err && err.message));
+      }
+      if (!oidc) throw new StorageUnavailable2("Drive auth unavailable (no OIDC token)");
+      return { Authorization: "Bearer " + oidc };
+    }
+    function driveUrl(op) {
+      return DRIVE_BASE + DRIVE_NAME + "/fs/" + op + DRIVE_QUERY2;
+    }
+    async function driveFlush2() {
+      for (let i = 0; i < 4; i++) {
+        const res = await fetch(driveUrl("flush"), { method: "POST", headers: await driveAuth2() });
+        if (res.ok) {
+          const d = await res.json();
+          return d && d.revision ? d.revision : null;
+        }
+        if (![409, 423, 429, 503].includes(res.status)) throw new StorageUnavailable2("Drive flush failed: " + res.status);
+        await driveSleep2(150 * (i + 1));
+      }
+      throw new StorageUnavailable2("Drive busy");
+    }
+    async function driveRead2() {
+      const res = await fetch(driveUrl("read") + "&path=" + encodeURIComponent(FILE_PATH), { headers: await driveAuth2(), cache: "no-store" });
+      if (res.status === 404) {
+        let revision = res.headers.get("drive-revision");
+        if (!revision) revision = await driveFlush2();
+        return { status: 404, revision, text: "" };
+      }
+      if (!res.ok) throw new StorageUnavailable2("Drive read failed: " + res.status);
+      return { status: 200, revision: res.headers.get("drive-revision"), text: await res.text() };
+    }
+    async function driveReadFresh2() {
+      const waits = [0, 300, 600, 1e3, 1500, 2e3];
+      let head = null, r = null;
+      for (const w of waits) {
+        if (w) await driveSleep2(w);
+        head = await driveFlush2();
+        r = await driveRead2();
+        if (!head || r.revision === head) return r;
+      }
+      throw new StorageUnavailable2("Drive read behind head");
+    }
+    async function driveWrite2(text, revision) {
+      let url = driveUrl("write") + "&path=" + encodeURIComponent(FILE_PATH);
+      if (revision) url += "&ifRevision=" + encodeURIComponent(revision);
+      const res = await fetch(url, { method: "POST", headers: { ...await driveAuth2(), "Content-Type": "application/octet-stream" }, body: text });
+      if (res.status === 409) {
+        let info = "";
+        try {
+          info = await res.text();
+        } catch {
+        }
+        try {
+          const p = JSON.parse(info);
+          if (p && (p.pending === true || p.error && p.error.pending === true)) await driveFlush2();
+        } catch {
+        }
+        return false;
+      }
+      if (!res.ok) throw new StorageUnavailable2("Drive write failed: " + res.status);
+      await driveFlush2();
+      return true;
+    }
+    var getCache2 = null;
+    async function loadDoc(fresh) {
+      const r = fresh ? await driveReadFresh2() : await driveRead2();
+      if (r.status === 404) return { entries: [], usedRuns: [], revision: r.revision };
+      let parsed;
+      try {
+        parsed = JSON.parse(r.text);
+      } catch {
+        throw new StorageUnavailable2("Golf leaderboard unreadable");
+      }
+      if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.entries)) throw new StorageUnavailable2("Golf leaderboard invalid");
+      return { entries: parsed.entries, usedRuns: Array.isArray(parsed.usedRuns) ? parsed.usedRuns : [], revision: r.revision };
+    }
+    async function updateDoc(mutate) {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const loaded = await loadDoc(true);
+        const result = await mutate(loaded);
+        if (result.write === void 0) return result;
+        const ok = await driveWrite2(JSON.stringify(result.write), loaded.revision);
+        if (ok) {
+          getCache2 = null;
+          return result;
+        }
+        await driveSleep2(80 + Math.floor(Math.random() * 160));
+      }
+      throw new StorageUnavailable2("Drive busy, try again");
+    }
+    var getHits2 = /* @__PURE__ */ new Map();
+    var postHits = /* @__PURE__ */ new Map();
+    function rateLimit(map, req, limit) {
+      const now = Date.now();
+      if (map.size > 5e3) {
+        for (const [k, row2] of map) if (now - row2.start >= 6e4) map.delete(k);
+      }
+      const ip = clientIp2(req);
+      let row = map.get(ip);
+      if (!row || now - row.start >= 6e4) {
+        row = { start: now, count: 0 };
+        map.set(ip, row);
+      }
+      row.count += 1;
+      return row.count > limit;
+    }
+    function send2(res, status, payload) {
+      res.statusCode = status;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.setHeader("Cache-Control", "no-store");
+      res.end(JSON.stringify(payload));
+    }
+    async function readBody(req) {
+      if (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body)) return req.body;
+      if (Buffer.isBuffer(req.body)) {
+        if (req.body.length > MAX_BODY_BYTES2) throw new Error("Body too large");
+        return JSON.parse(req.body.toString("utf8") || "{}");
+      }
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > MAX_BODY_BYTES2) throw new Error("Body too large");
+        chunks.push(chunk);
+      }
+      return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+    }
+    module2.exports = async function handler2(req, res) {
+      try {
+        if (req.method === "GET") {
+          if (rateLimit(getHits2, req, 120)) return send2(res, 429, { ok: false, error: "Too many requests" });
+          if (getCache2 && Date.now() - getCache2.at < 5e3) return send2(res, 200, getCache2.body);
+          const doc = await loadDoc(false);
+          const body2 = { ok: true, entries: normalize(doc.entries) };
+          getCache2 = { at: Date.now(), body: body2 };
+          return send2(res, 200, body2);
+        }
+        if (req.method !== "POST") return send2(res, 405, { ok: false, error: "Method not allowed" });
+        const ctx = arcade.contextOf(req);
+        if (!ctx && !originAllowed2(req)) return send2(res, 403, { ok: false, error: "Forbidden origin" });
+        if (!ctx && rateLimit(postHits, req, 30)) return send2(res, 429, { ok: false, error: "Too many requests" });
+        let body;
+        try {
+          body = await readBody(req);
+        } catch {
+          return send2(res, 400, { ok: false, error: "Invalid request body" });
+        }
+        const action = body && body.action;
+        if (action === "start") {
+          const seed = crypto3.randomInt(1, 2147483647);
+          const owner = arcade.sessionOwner(req);
+          const runToken = issueRunToken(seed, owner);
+          return send2(res, 200, { ok: true, seed, runToken, targets: golfSim.generateTargets(seed) });
+        }
+        if (action !== "submit") return send2(res, 400, { ok: false, error: "Unknown action" });
+        const player = ctx ? ctx.player : cleanName(body.player);
+        if (!player) return send2(res, 400, { ok: false, error: "Choose a valid Stacker" });
+        const run = readRunToken(body.runToken);
+        if (!run) return send2(res, 400, { ok: false, error: "Invalid or expired range token" });
+        if (Date.now() - run.startedAt > RUN_TOKEN_MAX_AGE_MS) return send2(res, 400, { ok: false, error: "Range token expired" });
+        if (arcade.ownerMismatch(ctx, run)) return send2(res, 403, { ok: false, error: "Session mismatch" });
+        const replay = golfSim.replayGolfRound(run.seed, body.shots);
+        if (!replay.ok) return send2(res, 400, { ok: false, error: replay.error || "Invalid range replay" });
+        const score = replay.score;
+        const now = Date.now();
+        const runId = "golf-" + run.nonce;
+        const out = await updateDoc((loaded) => {
+          const prior = loaded.usedRuns.find((u) => u && u.id === runId);
+          if (prior) {
+            if (ctx && prior.sc) ctx.claim = { nonce: run.nonce, startedAt: run.startedAt, sc: prior.sc };
+            return { duplicate: true, entries: normalize(loaded.entries), entry: loaded.entries.find((e) => e.player === player) || null };
+          }
+          const before = normalize(loaded.entries);
+          let entries = loaded.entries.slice();
+          const idx = entries.findIndex((e) => e.player.toLowerCase() === player.toLowerCase());
+          const prev = idx >= 0 ? entries[idx] : null;
+          const improved = score > 0 && (!prev || score > prev.score);
+          const nowIso2 = new Date(now).toISOString();
+          const nextEntry = prev ? {
+            ...prev,
+            score: improved ? score : prev.score,
+            greensHit: improved ? replay.greensHit : prev.greensHit,
+            bestShot: improved ? replay.bestShot : prev.bestShot,
+            avgProximity: improved ? replay.avgProximity : prev.avgProximity,
+            rounds: (prev.rounds || 0) + 1,
+            updatedAt: improved ? nowIso2 : prev.updatedAt
+          } : score > 0 ? {
+            id: "golf-" + player.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+            player,
+            score,
+            greensHit: replay.greensHit,
+            bestShot: replay.bestShot,
+            avgProximity: replay.avgProximity,
+            rounds: 1,
+            updatedAt: nowIso2
+          } : null;
+          if (nextEntry) {
+            if (idx >= 0) entries[idx] = nextEntry;
+            else entries.push(nextEntry);
+          }
+          const after = normalize(entries);
+          const sc = ctx ? arcade.receipt(ctx, "golf", { score }, before, after, "score") : null;
+          if (ctx) ctx.claim = { nonce: run.nonce, startedAt: run.startedAt, sc };
+          const usedRuns = loaded.usedRuns.filter((u) => u && typeof u.id === "string" && Number.isFinite(u.at) && now - u.at < RUN_TOKEN_MAX_AGE_MS * 2);
+          usedRuns.push({ id: runId, at: now, ...sc ? { sc } : {} });
+          const trimmedUsed = usedRuns.slice(-MAX_USED_RUNS);
+          return {
+            duplicate: false,
+            improved,
+            entry: nextEntry,
+            entries: after,
+            write: { entries: after, usedRuns: trimmedUsed }
+          };
+        });
+        return send2(res, 200, {
+          ok: true,
+          duplicate: Boolean(out.duplicate),
+          improved: Boolean(out.improved),
+          score,
+          replay,
+          entry: out.entry,
+          entries: out.entries
+        });
+      } catch (err) {
+        console.error("golf-leaderboard error:", err && err.message);
+        if (!res.headersSent) {
+          send2(res, err && err.storage ? 503 : 500, { ok: false, error: err && err.storage ? "Storage temporarily unavailable" : "Server error" });
+        }
+      }
+    };
+  }
+});
+
 // api_src/stackmarket-bank.js
 var crypto2 = require("node:crypto");
 var blackjackEngine = require_blackjack_engine();
@@ -9828,6 +11326,7 @@ var devices = require_bank_sessions();
 var wagerTotals = require_wager_totals();
 var arcadeRewards = require_arcade_rewards();
 var fishingGear = require_fishing_gear();
+var rodRanks = require_rod_ranks();
 var fishingCases = require_fishing_cases();
 var { getVercelOidcToken: getVercelOidcToken2 } = require_dist2();
 var StorageUnavailable = class extends Error {
@@ -10281,6 +11780,7 @@ function publicState(state, secrets) {
     blackjackLeaderboard: blackjackEngine.publicLeaderboard(state.blackjack),
     performancePayouts: publicPerformancePayouts(state),
     ...state.cases ? { cases: publicCases(state) } : {},
+    stackcadeWheel: publicStackcadeWheel(state),
     ...publicExtras(state)
   };
 }
@@ -11292,7 +12792,8 @@ function proshopCastBody(cast) {
   const gear = cast.gear ? fishingGear.decode(cast.gear) : null;
   if (!gear) return { seed: cast.seed, castToken, boosted: null };
   const { species, weight } = fishingGear.rollBoosted(cast.seed, FISH_SPECIES, FISH_TIER_WEIGHTS, gear);
-  return { seed: cast.seed, castToken, boosted: { fishId: species.id, weight, lure: gear.lure, line: gear.line } };
+  const rod = gear.rod ? rodRanks.perksFor(gear.rod) : null;
+  return { seed: cast.seed, castToken, boosted: { fishId: species.id, weight, lure: gear.lure, line: gear.line, rod: gear.rod || 0, reelLoss: rod ? rod.reelLoss : 1, noSnapRare: rod ? rod.noSnapRare : false } };
 }
 function pruneSoldFishCasts(list, now) {
   return (Array.isArray(list) ? list : []).filter((row) => row && typeof row.id === "string" && Number.isFinite(row.at) && now - row.at < FISH_CAST_MAX_AGE_MS).slice(-500);
@@ -12275,7 +13776,7 @@ function kermieThirdRigAvailable(bj) {
 function kermieAnyExtraRigAvailable(bj) {
   return kermieExtraRigAvailable(bj) || kermieThirdRigAvailable(bj);
 }
-var ADMIN_ACTIONS = /* @__PURE__ */ new Set(["admin_reprice_pools", "admin_settle_market", "admin_adjust_balance", "admin_reset_pin", "admin_issue_claim_code", "admin_unlock_pin", "admin_lock_bank", "admin_sync_performance_payouts", "admin_award_performance_payout", "admin_security_status", "admin_recover_blackjack"]);
+var ADMIN_ACTIONS = /* @__PURE__ */ new Set(["admin_reprice_pools", "admin_settle_market", "admin_adjust_balance", "admin_reset_pin", "admin_issue_claim_code", "admin_unlock_pin", "admin_lock_bank", "admin_sync_performance_payouts", "admin_award_performance_payout", "admin_security_status", "admin_recover_blackjack", "admin_grant_stackcade_bonus_spin_all", "admin_raise_rod_catches"]);
 var BJ_BACKUP_API = "https://api.vercel.com/v1/drives/the-stack-flappy/fs";
 var BJ_SIDE_API = "https://api.vercel.com/v1/drives/the-stack-blackjack/fs";
 var BJ_SIDE_FILE = "/tables.json";
@@ -13192,6 +14693,48 @@ async function readWagerTotals() {
     wagerPending = null;
   }
 }
+function rodMigrationDue(state) {
+  if (!state || typeof state !== "object") return false;
+  const seeded = state.rodRanks && typeof state.rodRanks === "object" && state.rodRanks.seededAt;
+  const refunded = state.rodLineRefund && state.rodLineRefund.done === true;
+  return !seeded || !refunded;
+}
+async function readFishingDocForSeed() {
+  try {
+    const r = await otherReadFresh("https://api.vercel.com/v1/drives/the-stack-flappy/fs", "/stack-fishing.json");
+    if (r.status === 404) return {};
+    const parsed = JSON.parse(r.text);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return null;
+  }
+}
+async function runRodMigration(store) {
+  if (process.env.VERCEL_ENV !== "production") return false;
+  let changed = false;
+  const now = nowIso();
+  if (!(store.state.rodRanks && store.state.rodRanks.seededAt)) {
+    const doc = await readFishingDocForSeed();
+    if (doc) changed = rodRanks.seedLedger(store.state, doc, now) || changed;
+  }
+  if (!(store.state.rodLineRefund && store.state.rodLineRefund.done === true)) {
+    const out = rodRanks.applyLineRefund(store.state, now);
+    if (out.applied) {
+      changed = true;
+      console.log("rod line refunds:", JSON.stringify(out.refunds));
+    }
+  }
+  if (changed) await saveStore(store);
+  return changed;
+}
+function rodRankFor(state, playerId) {
+  if (state.rodRanks && state.rodRanks.seededAt) return rodRanks.rankView(rodRanks.catchesOf(state, playerId));
+  const { counts } = rodRanks.historyCounts(state, null);
+  return rodRanks.rankView(counts[playerId] || 0);
+}
+function rodIndexForCast(state, playerId) {
+  return rodRankFor(state, playerId).index;
+}
 async function handleStackmarketBank(req, res) {
   if (req.method === "OPTIONS") {
     res.statusCode = 204;
@@ -13217,13 +14760,22 @@ async function handleStackmarketBank(req, res) {
       if (!body2) {
         const ctxGet = bankRequestContext.getStore();
         let store2 = await loadStore(!!(ctxGet && ctxGet.forceFlush));
-        const dueWork = (s) => hasLegacyLocks(s.secrets) || dailyCashStatus(s.state).due || process.env.VERCEL_ENV === "production" && (!hasKermieExtraRigRecord(s.state) || !hasKermieThirdRigRecord(s.state) || bjSettleDue(s.state));
+        const dueWork = (s) => hasLegacyLocks(s.secrets) || dailyCashStatus(s.state).due || process.env.VERCEL_ENV === "production" && (!hasKermieExtraRigRecord(s.state) || !hasKermieThirdRigRecord(s.state) || bjSettleDue(s.state) || rodMigrationDue(s.state));
         if (dueWork(store2)) {
           store2 = await loadStore(true, true);
           store2 = await accrueDailyCash(store2, true);
           if (scrubLegacyLocks(store2.secrets)) {
             await saveStore(store2);
             store2 = await loadStore(true, true);
+          }
+          if (process.env.VERCEL_ENV === "production" && rodMigrationDue(store2.state)) {
+            try {
+              if (await runRodMigration(store2)) store2 = await loadStore(true, true);
+            } catch (err) {
+              if (err && err.conflict) throw err;
+              console.error("rod rank migration failed:", err && err.message);
+              store2 = await loadStore(true, true);
+            }
           }
           if (process.env.VERCEL_ENV === "production") {
             const grantedExtra = grantKermieExtraRig(store2.state);
@@ -13710,6 +15262,126 @@ async function handleStackmarketBank(req, res) {
       await bjNoteRevocation(store, playerId);
       send(res, 200, { ok: true, playerId, locked: true });
       return;
+    }
+    if (action === "admin_raise_rod_catches") {
+      if (!adminSecretOk(req)) {
+        send(res, 401, { ok: false, error: "Unauthorized" });
+        return;
+      }
+      if (process.env.VERCEL_ENV !== "production") {
+        send(res, 404, { ok: false, error: "Production only" });
+        return;
+      }
+      const floors = body.floors && typeof body.floors === "object" && !Array.isArray(body.floors) ? body.floors : null;
+      const singleId = typeof body.playerId === "string" ? body.playerId : null;
+      const jobs = [];
+      if (floors) {
+        for (const [id, floor] of Object.entries(floors)) jobs.push([id, floor]);
+      } else if (singleId) {
+        jobs.push([singleId, body.floor]);
+      } else {
+        send(res, 400, { ok: false, error: "Send playerId + floor, or floors" });
+        return;
+      }
+      if (!jobs.length || jobs.length > 20) {
+        send(res, 400, { ok: false, error: "No players to credit" });
+        return;
+      }
+      for (const [id, floor] of jobs) {
+        if (!rodRanks.rosterName(id)) {
+          send(res, 400, { ok: false, error: "Unknown player" });
+          return;
+        }
+        if (!Number.isInteger(floor) || floor < 0 || floor > 1e5) {
+          send(res, 400, { ok: false, error: "floor must be an integer from 0 to 100000" });
+          return;
+        }
+      }
+      const reason = typeof body.reason === "string" ? body.reason : "starting catch credit";
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const store2 = await loadStore(true, true);
+          if (rodMigrationDue(store2.state)) {
+            try {
+              await runRodMigration(store2);
+            } catch (err) {
+              if (err && err.conflict) throw err;
+              console.error("rod rank migration failed:", err && err.message);
+            }
+          }
+          const fresh = await loadStore(true, true);
+          const state2 = fresh.state;
+          if (!(state2.rodRanks && state2.rodRanks.seededAt)) {
+            send(res, 409, { ok: false, error: "Rod ranks are not seeded yet" });
+            return;
+          }
+          const now = nowIso();
+          const results = [];
+          let changed = false;
+          for (const [id, floor] of jobs) {
+            const out = rodRanks.raiseCatchFloor(state2, id, floor, now, reason);
+            if (!out.ok) {
+              send(res, 400, { ok: false, error: out.error, playerId: id });
+              return;
+            }
+            if (out.raised) changed = true;
+            results.push({ playerId: id, floor, raised: out.raised, before: out.before, after: out.after, rank: out.rank && out.rank.name, catches: out.after });
+          }
+          if (changed) await saveStore(fresh);
+          send(res, 200, { ok: true, changed, results, credits: state2.rodRanks && state2.rodRanks.credits || [], rodRanks: rodRanks.allRanks(state2), rodLineRefund: state2.rodLineRefund || null });
+          return;
+        } catch (err) {
+          if (err && err.conflict && attempt < 6) {
+            await driveSleep(80 + Math.floor(Math.random() * 160));
+            continue;
+          }
+          throw err;
+        }
+      }
+    }
+    if (action === "admin_grant_stackcade_bonus_spin_all") {
+      if (!adminSecretOk(req)) {
+        send(res, 401, { ok: false, error: "Unauthorized" });
+        return;
+      }
+      if (process.env.VERCEL_ENV !== "production") {
+        send(res, 404, { ok: false, error: "Production only" });
+        return;
+      }
+      const sw = require_stackcade_wheel();
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const store2 = await loadStore(true, true);
+          const state2 = store2.state;
+          const today = sw.easternDay();
+          if (state2.stackcadeBonus && state2.stackcadeBonus.day === today) {
+            send(res, 200, { ok: true, duplicate: true, day: today, granted: [], stackcadeWheel: publicStackcadeWheel(state2) });
+            return;
+          }
+          if (!state2.stackcadeWheel || typeof state2.stackcadeWheel !== "object" || Array.isArray(state2.stackcadeWheel)) state2.stackcadeWheel = {};
+          const at = nowIso();
+          const granted = [];
+          for (const pl of BANK_ROSTER) {
+            const prev = state2.stackcadeWheel[pl.id] && typeof state2.stackcadeWheel[pl.id] === "object" ? state2.stackcadeWheel[pl.id] : { lastDay: null, spins: 0, total: 0, last: null, ledger: [] };
+            const ledger = Array.isArray(prev.ledger) ? prev.ledger : [];
+            state2.stackcadeWheel[pl.id] = {
+              ...prev,
+              ledger: [...ledger, { id: "sw-bonus-" + today + "-" + pl.id, day: today, kind: "launch_bonus", bonusSpins: 1, at }].slice(-60)
+            };
+            granted.push(pl.id);
+          }
+          state2.stackcadeBonus = { day: today, at, players: granted };
+          await saveStore(store2);
+          send(res, 200, { ok: true, duplicate: false, day: today, granted, expiresAt: "next midnight ET", stackcadeWheel: publicStackcadeWheel(state2) });
+          return;
+        } catch (err) {
+          if (err && err.conflict && attempt < 6) {
+            await driveSleep(80 + Math.floor(Math.random() * 160));
+            continue;
+          }
+          throw err;
+        }
+      }
     }
     if (action === "admin_security_status") {
       if (!adminSecretOk(req)) {
@@ -14286,11 +15958,12 @@ async function handleStackmarketBank(req, res) {
       return;
     }
     if (PROSHOP_ACTIONS.has(action)) {
-      if (process.env.VERCEL_ENV !== "production" && !/^\/[a-z0-9-]+-preview\/[^/]+$/.test(DRIVE_FILE)) {
+      const previewBank = process.env.VERCEL_ENV !== "production" && !/^\/[a-z0-9-]+-preview\/[^/]+$/.test(DRIVE_FILE);
+      if (previewBank && action !== "proshop_status" && action !== "proshop_cast") {
         throw new StorageUnavailable("Pro Shop preview has no isolated bank");
       }
       if (typeof account.cash !== "number" || !Number.isFinite(account.cash)) throw new StorageUnavailable("Bank account unreadable");
-      const reply = (gear, extra = {}) => send(res, 200, { ok: true, playerId, gear, balance: Math.round(account.cash), ...extra });
+      const reply = (gear, extra = {}) => send(res, 200, { ok: true, playerId, gear, balance: Math.round(account.cash), rod: rodRankFor(state, playerId), preview: previewBank || void 0, ...extra });
       if (action === "proshop_status") {
         reply(fishingGear.peek(state, playerId));
         return;
@@ -14316,9 +15989,14 @@ async function handleStackmarketBank(req, res) {
           return;
         }
         const current = fishingGear.peek(state, playerId);
-        const lureUsed = current.lure;
+        if (previewBank && current.lure) {
+          send(res, 409, { ok: false, error: "Lure casts are off on previews", previewLure: true });
+          return;
+        }
+        const lureUsed = previewBank ? null : current.lure;
         const bucket2 = lureUsed ? fishingGear.gearOf(state, playerId) : null;
-        const code = bucket2 ? fishingGear.consume(bucket2) : fishingGear.encode(null, current.line);
+        if (bucket2) fishingGear.consume(bucket2);
+        const code = fishingGear.encode(lureUsed, null, rodIndexForCast(state, playerId));
         const cast = { player: castName, seed: crypto2.randomBytes(4).readUInt32BE(0), startedAt: Date.now(), nonce: crypto2.randomBytes(12).toString("hex") };
         if (code) cast.gear = code;
         fishingCases.stamp(cast, code ? fishingGear.decode(code) : null);
@@ -14424,9 +16102,27 @@ async function handleStackmarketBank(req, res) {
         at: account.updatedAt
       });
       state.fishSales = sales.slice(-FISH_SALES_MAX_HISTORY);
+      let rodResult = null;
+      if (process.env.VERCEL_ENV === "production") {
+        try {
+          if (!(state.rodRanks && state.rodRanks.seededAt)) {
+            const doc = await readFishingDocForSeed();
+            if (doc) rodRanks.seedLedger(state, doc, nowIso());
+          }
+          if (state.rodRanks && state.rodRanks.seededAt) {
+            const beforeIdx = rodRanks.rankIndexFor(rodRanks.catchesOf(state, playerId));
+            const rec = rodRanks.recordCatch(state, playerId, cast.nonce);
+            const view = rodRanks.rankView(rodRanks.catchesOf(state, playerId));
+            rodResult = { counted: Boolean(rec.counted), rank: view, rankedUp: Boolean(rec.counted) && view.index > beforeIdx };
+          }
+        } catch (err) {
+          console.error("rod rank sell credit failed:", err && err.message);
+        }
+      }
       await saveStore(store);
       send(res, 200, {
         ok: true,
+        rod: rodResult || void 0,
         fish: species.name,
         rarity: species.rarity,
         weight,
@@ -14553,6 +16249,13 @@ module.exports = async function handler(req, res) {
     }
     return require_connect4().handleWheel(req, res, creditConnect4Wheel);
   }
+  if (req.method === "POST" && !req.bodyTooLarge && isStackcadeWheelRequest(req)) {
+    if (!originAllowed(req)) {
+      send(res, 403, { ok: false, error: "Forbidden origin" });
+      return;
+    }
+    return handleStackcadeWheelSpin(req, res);
+  }
   const arcadeBody = req.method === "POST" && !req.arcadeTooLarge ? arcadeRequest(req) : null;
   if (arcadeBody) {
     if (!originAllowed(req)) {
@@ -14658,7 +16361,9 @@ var ARCADE_BOARDS = {
   pool: ["submit", () => require_pool_leaderboard()],
   solitaire: ["submit", () => require_pool_leaderboard()],
   ump: ["submit_score", () => require_ump_leaderboard()],
-  wanted: ["submit_score", () => require_wanted_leaderboard()]
+  wanted: ["submit_score", () => require_wanted_leaderboard()],
+  plane: ["submit", () => require_plane_leaderboard()],
+  golf: ["submit", () => require_golf_leaderboard()]
 };
 function arcadeRequest(req) {
   const b = req.body;
@@ -14770,6 +16475,155 @@ async function handleArcadePayout(req, res, body) {
     if (!res.headersSent) {
       if (err && (err.conflict || err.storage)) send(res, 503, { ok: false, error: "Storage temporarily unavailable" });
       else send(res, 500, { ok: false, error: "Payout unavailable" });
+    }
+  }
+}
+function stackcadeBonusActive(state, today) {
+  const b = state && state.stackcadeBonus;
+  return Boolean(b && typeof b === "object" && b.day === today);
+}
+function stackcadeSpinsUsed(row, today) {
+  if (!row || row.lastDay !== today) return 0;
+  return Number.isInteger(row.spinsToday) && row.spinsToday > 0 ? row.spinsToday : 1;
+}
+function publicStackcadeWheel(state) {
+  const sw = require_stackcade_wheel();
+  const today = sw.easternDay();
+  const raw = state && state.stackcadeWheel && typeof state.stackcadeWheel === "object" && !Array.isArray(state.stackcadeWheel) ? state.stackcadeWheel : {};
+  const bonus = stackcadeBonusActive(state, today);
+  const allowed = 1 + (bonus ? 1 : 0);
+  const players = {};
+  const ids = /* @__PURE__ */ new Set([...Object.keys(raw), ...bonus ? BANK_ROSTER.map((r) => r.id) : []]);
+  for (const pid of ids) {
+    const row = raw[pid] && typeof raw[pid] === "object" ? raw[pid] : {};
+    const used = stackcadeSpinsUsed(row, today);
+    players[pid] = {
+      lastDay: typeof row.lastDay === "string" ? row.lastDay : null,
+      spunToday: used >= allowed,
+      spinsUsedToday: used,
+      spinsAllowed: allowed,
+      spinsLeft: Math.max(0, allowed - used),
+      bonusActive: bonus,
+      spins: Number(row.spins) || 0,
+      total: Number(row.total) || 0,
+      last: row.lastDay === today ? row.last || null : row.last || null
+    };
+  }
+  return { today, timeZone: "America/New_York", bonusActive: bonus, players };
+}
+function isStackcadeWheelRequest(req) {
+  const b = req.body;
+  try {
+    if (b && typeof b === "object" && !Buffer.isBuffer(b)) {
+      if (b.action !== "stackcade_wheel_spin") return false;
+      req.stackcadeWheelBody = b;
+      return true;
+    }
+    const text = Buffer.isBuffer(b) ? b.length <= 2048 ? b.toString("utf8") : "" : typeof b === "string" && b.length <= 2048 ? b : "";
+    if (!text.includes("stackcade_wheel_spin")) return false;
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object" || parsed.action !== "stackcade_wheel_spin") return false;
+    req.stackcadeWheelBody = parsed;
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function handleStackcadeWheelSpin(req, res) {
+  try {
+    const sw = require_stackcade_wheel();
+    const session = cookieValue(req, SESSION_COOKIE_NAME);
+    const playerId = signedSessionPlayer(session);
+    const needsBank = { ok: false, error: "Sign in to spin the Daily Wheel", needsBank: true };
+    if (!playerId || !rosterById(playerId)) {
+      send(res, 401, needsBank);
+      return;
+    }
+    if (process.env.VERCEL_ENV !== "production" && !/^\/[a-z0-9-]+-preview\/[^/]+$/.test(DRIVE_FILE)) {
+      throw new StorageUnavailable("Stackcade wheel preview has no isolated bank");
+    }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const result = await bankRequestContext.run({ allowWarm: false, forceFlush: true }, async () => {
+          const store = await loadStore(true, true);
+          if (!verifySession(store.secrets, playerId, session)) return { signIn: true };
+          const state = store.state;
+          const account = state.accounts[playerId];
+          if (!account || typeof account.cash !== "number" || !Number.isFinite(account.cash)) {
+            throw new StorageUnavailable("Bank account unreadable");
+          }
+          if (!state.stackcadeWheel || typeof state.stackcadeWheel !== "object" || Array.isArray(state.stackcadeWheel)) {
+            state.stackcadeWheel = {};
+          }
+          const today = sw.easternDay();
+          const prev = state.stackcadeWheel[playerId] || { lastDay: null, spins: 0, total: 0, last: null, ledger: [] };
+          const bonusToday = stackcadeBonusActive(state, today);
+          const allowedToday = 1 + (bonusToday ? 1 : 0);
+          const usedToday = stackcadeSpinsUsed(prev, today);
+          if (usedToday >= allowedToday) {
+            return {
+              alreadySpun: true,
+              today,
+              last: prev.last || null,
+              balance: Math.round(liveBalance(account)),
+              stackcadeWheel: publicStackcadeWheel(state)
+            };
+          }
+          const peg = sw.roll();
+          const rolled = sw.outcome(peg);
+          const payout = rolled.payout;
+          if (!sw.PAYOUTS.has(payout)) throw new Error("Invalid stackcade wheel payout");
+          const spinId = "sw-" + today + "-" + crypto2.randomBytes(6).toString("hex");
+          const at = nowIso();
+          account.cash = Math.round(liveBalance(account)) + payout;
+          account.updatedAt = at;
+          const entry = { id: spinId, day: today, peg, wedge: rolled.wedge, label: rolled.label, kind: rolled.kind, payout, at };
+          const prevLedger = Array.isArray(prev.ledger) ? prev.ledger : [];
+          state.stackcadeWheel[playerId] = {
+            lastDay: today,
+            spinsToday: usedToday + 1,
+            spins: (Number(prev.spins) || 0) + 1,
+            total: (Number(prev.total) || 0) + payout,
+            last: entry,
+            ledger: [...prevLedger, { id: spinId, day: today, peg, payout, at }].slice(-60)
+          };
+          await saveStore(store);
+          return {
+            ok: true,
+            today,
+            spinId,
+            peg,
+            wedge: rolled.wedge,
+            label: rolled.label,
+            kind: rolled.kind,
+            payout,
+            balance: Math.round(account.cash),
+            stackcadeWheel: publicStackcadeWheel(state)
+          };
+        });
+        if (result.signIn) {
+          send(res, 401, needsBank);
+          return;
+        }
+        if (result.alreadySpun) {
+          send(res, 409, { ok: false, alreadySpun: true, error: "Already spun today \u2014 resets at midnight ET", ...result });
+          return;
+        }
+        send(res, 200, result);
+        return;
+      } catch (err) {
+        if (err && err.conflict && attempt < 6) {
+          await driveSleep(80 + Math.floor(Math.random() * 160));
+          continue;
+        }
+        throw err;
+      }
+    }
+  } catch (err) {
+    console.error("stackcade wheel error:", err && err.message);
+    if (!res.headersSent) {
+      if (err && (err.conflict || err.storage)) send(res, 503, { ok: false, error: "Storage temporarily unavailable" });
+      else send(res, 500, { ok: false, error: "Wheel unavailable" });
     }
   }
 }

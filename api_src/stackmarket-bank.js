@@ -11,6 +11,7 @@ const devices = require('./bank-sessions')
 const wagerTotals = require('./wager-totals')
 const arcadeRewards = require('./arcade-rewards')
 const fishingGear = require('./fishing-gear')
+const rodRanks = require('./rod-ranks')
 const fishingCases = require('./fishing-cases')
 const { getVercelOidcToken } = require('@vercel/oidc')
 
@@ -528,6 +529,7 @@ function publicState(state, secrets) {
     blackjackLeaderboard: blackjackEngine.publicLeaderboard(state.blackjack),
     performancePayouts: publicPerformancePayouts(state),
     ...(state.cases ? { cases: publicCases(state) } : {}),
+    stackcadeWheel: publicStackcadeWheel(state),
     ...publicExtras(state),
   }
 }
@@ -1678,7 +1680,8 @@ function proshopCastBody(cast) {
   const gear = cast.gear ? fishingGear.decode(cast.gear) : null
   if (!gear) return { seed: cast.seed, castToken, boosted: null }
   const { species, weight } = fishingGear.rollBoosted(cast.seed, FISH_SPECIES, FISH_TIER_WEIGHTS, gear)
-  return { seed: cast.seed, castToken, boosted: { fishId: species.id, weight, lure: gear.lure, line: gear.line } }
+  const rod = gear.rod ? rodRanks.perksFor(gear.rod) : null
+  return { seed: cast.seed, castToken, boosted: { fishId: species.id, weight, lure: gear.lure, line: gear.line, rod: gear.rod || 0, reelLoss: rod ? rod.reelLoss : 1, noSnapRare: rod ? rod.noSnapRare : false } }
 }
 
 function pruneSoldFishCasts(list, now) {
@@ -2676,7 +2679,7 @@ function kermieAnyExtraRigAvailable(bj) {
   return kermieExtraRigAvailable(bj) || kermieThirdRigAvailable(bj)
 }
 
-const ADMIN_ACTIONS = new Set(['admin_reprice_pools', 'admin_settle_market', 'admin_adjust_balance', 'admin_reset_pin', 'admin_issue_claim_code', 'admin_unlock_pin', 'admin_lock_bank', 'admin_sync_performance_payouts', 'admin_award_performance_payout', 'admin_security_status', 'admin_recover_blackjack'])
+const ADMIN_ACTIONS = new Set(['admin_reprice_pools', 'admin_settle_market', 'admin_adjust_balance', 'admin_reset_pin', 'admin_issue_claim_code', 'admin_unlock_pin', 'admin_lock_bank', 'admin_sync_performance_payouts', 'admin_award_performance_payout', 'admin_security_status', 'admin_recover_blackjack', 'admin_grant_stackcade_bonus_spin_all', 'admin_raise_rod_catches'])
 
 // ---- Blackjack buy-in tables ----
 // The bank records each open table and funds it. Live table state lives on its own Drive, so
@@ -3580,6 +3583,53 @@ async function readWagerTotals() {
   try { return await wagerPending } finally { wagerPending = null }
 }
 
+
+// ---- Rod ranks migration (production only, runs once): seed past catches + refund retired lines. ----
+function rodMigrationDue(state) {
+  if (!state || typeof state !== 'object') return false
+  const seeded = state.rodRanks && typeof state.rodRanks === 'object' && state.rodRanks.seededAt
+  const refunded = state.rodLineRefund && state.rodLineRefund.done === true
+  return !seeded || !refunded
+}
+async function readFishingDocForSeed() {
+  try {
+    const r = await otherReadFresh('https://api.vercel.com/v1/drives/the-stack-flappy/fs', '/stack-fishing.json')
+    if (r.status === 404) return {}
+    const parsed = JSON.parse(r.text)
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return null
+  }
+}
+async function runRodMigration(store) {
+  if (process.env.VERCEL_ENV !== 'production') return false
+  let changed = false
+  const now = nowIso()
+  if (!(store.state.rodRanks && store.state.rodRanks.seededAt)) {
+    const doc = await readFishingDocForSeed()
+    // If the fishing file can't be read right now, wait for a later request rather than under-credit.
+    if (doc) changed = rodRanks.seedLedger(store.state, doc, now) || changed
+  }
+  if (!(store.state.rodLineRefund && store.state.rodLineRefund.done === true)) {
+    const out = rodRanks.applyLineRefund(store.state, now)
+    if (out.applied) {
+      changed = true
+      console.log('rod line refunds:', JSON.stringify(out.refunds))
+    }
+  }
+  if (changed) await saveStore(store)
+  return changed
+}
+// Current rod rank for a player. Before the seed, fall back to provable history.
+function rodRankFor(state, playerId) {
+  if (state.rodRanks && state.rodRanks.seededAt) return rodRanks.rankView(rodRanks.catchesOf(state, playerId))
+  const { counts } = rodRanks.historyCounts(state, null)
+  return rodRanks.rankView(counts[playerId] || 0)
+}
+function rodIndexForCast(state, playerId) {
+  return rodRankFor(state, playerId).index
+}
+
 async function handleStackmarketBank(req, res) {
   if (req.method === 'OPTIONS') {
     res.statusCode = 204
@@ -3608,11 +3658,20 @@ async function handleStackmarketBank(req, res) {
         let store = await loadStore(!!(ctxGet && ctxGet.forceFlush))
         // GET side effects run against the confirmed head and commit with the conditional write.
         const dueWork = (s) => hasLegacyLocks(s.secrets) || dailyCashStatus(s.state).due || (process.env.VERCEL_ENV === 'production' && (
-          !hasKermieExtraRigRecord(s.state) || !hasKermieThirdRigRecord(s.state) || bjSettleDue(s.state)))
+          !hasKermieExtraRigRecord(s.state) || !hasKermieThirdRigRecord(s.state) || bjSettleDue(s.state) || rodMigrationDue(s.state)))
         if (dueWork(store)) {
           store = await loadStore(true, true)
           store = await accrueDailyCash(store, true)
           if (scrubLegacyLocks(store.secrets)) { await saveStore(store); store = await loadStore(true, true) }
+          if (process.env.VERCEL_ENV === 'production' && rodMigrationDue(store.state)) {
+            try {
+              if (await runRodMigration(store)) store = await loadStore(true, true)
+            } catch (err) {
+              if (err && err.conflict) throw err
+              console.error('rod rank migration failed:', err && err.message)
+              store = await loadStore(true, true)
+            }
+          }
           if (process.env.VERCEL_ENV === 'production') {
             const grantedExtra = grantKermieExtraRig(store.state)
             const grantedThird = grantKermieThirdRig(store.state)
@@ -4070,6 +4129,98 @@ async function handleStackmarketBank(req, res) {
       await bjNoteRevocation(store, playerId)
       send(res, 200, { ok: true, playerId, locked: true })
       return
+    }
+
+    if (action === 'admin_raise_rod_catches') {
+      if (!adminSecretOk(req)) { send(res, 401, { ok: false, error: 'Unauthorized' }); return }
+      if (process.env.VERCEL_ENV !== 'production') { send(res, 404, { ok: false, error: 'Production only' }); return }
+      const floors = body.floors && typeof body.floors === 'object' && !Array.isArray(body.floors) ? body.floors : null
+      const singleId = typeof body.playerId === 'string' ? body.playerId : null
+      const jobs = []
+      if (floors) {
+        for (const [id, floor] of Object.entries(floors)) jobs.push([id, floor])
+      } else if (singleId) {
+        jobs.push([singleId, body.floor])
+      } else {
+        send(res, 400, { ok: false, error: 'Send playerId + floor, or floors' })
+        return
+      }
+      if (!jobs.length || jobs.length > 20) { send(res, 400, { ok: false, error: 'No players to credit' }); return }
+      for (const [id, floor] of jobs) {
+        if (!rodRanks.rosterName(id)) { send(res, 400, { ok: false, error: 'Unknown player' }); return }
+        if (!Number.isInteger(floor) || floor < 0 || floor > 100000) { send(res, 400, { ok: false, error: 'floor must be an integer from 0 to 100000' }); return }
+      }
+      const reason = typeof body.reason === 'string' ? body.reason : 'starting catch credit'
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const store = await loadStore(true, true)
+          if (rodMigrationDue(store.state)) {
+            try { await runRodMigration(store) } catch (err) {
+              if (err && err.conflict) throw err
+              console.error('rod rank migration failed:', err && err.message)
+            }
+          }
+          const fresh = await loadStore(true, true)
+          const state = fresh.state
+          if (!(state.rodRanks && state.rodRanks.seededAt)) {
+            send(res, 409, { ok: false, error: 'Rod ranks are not seeded yet' })
+            return
+          }
+          const now = nowIso()
+          const results = []
+          let changed = false
+          for (const [id, floor] of jobs) {
+            const out = rodRanks.raiseCatchFloor(state, id, floor, now, reason)
+            if (!out.ok) { send(res, 400, { ok: false, error: out.error, playerId: id }); return }
+            if (out.raised) changed = true
+            results.push({ playerId: id, floor, raised: out.raised, before: out.before, after: out.after, rank: out.rank && out.rank.name, catches: out.after })
+          }
+          if (changed) await saveStore(fresh)
+          send(res, 200, { ok: true, changed, results, credits: (state.rodRanks && state.rodRanks.credits) || [], rodRanks: rodRanks.allRanks(state), rodLineRefund: state.rodLineRefund || null })
+          return
+        } catch (err) {
+          if (err && err.conflict && attempt < 6) { await driveSleep(80 + Math.floor(Math.random() * 160)); continue }
+          throw err
+        }
+      }
+    }
+
+    if (action === 'admin_grant_stackcade_bonus_spin_all') {
+      if (!adminSecretOk(req)) { send(res, 401, { ok: false, error: 'Unauthorized' }); return }
+      if (process.env.VERCEL_ENV !== 'production') { send(res, 404, { ok: false, error: 'Production only' }); return }
+      const sw = require('./stackcade-wheel')
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const store = await loadStore(true, true)
+          const state = store.state
+          const today = sw.easternDay()
+          if (state.stackcadeBonus && state.stackcadeBonus.day === today) {
+            send(res, 200, { ok: true, duplicate: true, day: today, granted: [], stackcadeWheel: publicStackcadeWheel(state) })
+            return
+          }
+          if (!state.stackcadeWheel || typeof state.stackcadeWheel !== 'object' || Array.isArray(state.stackcadeWheel)) state.stackcadeWheel = {}
+          const at = nowIso()
+          const granted = []
+          for (const pl of BANK_ROSTER) {
+            const prev = state.stackcadeWheel[pl.id] && typeof state.stackcadeWheel[pl.id] === 'object'
+              ? state.stackcadeWheel[pl.id]
+              : { lastDay: null, spins: 0, total: 0, last: null, ledger: [] }
+            const ledger = Array.isArray(prev.ledger) ? prev.ledger : []
+            state.stackcadeWheel[pl.id] = {
+              ...prev,
+              ledger: [...ledger, { id: 'sw-bonus-' + today + '-' + pl.id, day: today, kind: 'launch_bonus', bonusSpins: 1, at }].slice(-60),
+            }
+            granted.push(pl.id)
+          }
+          state.stackcadeBonus = { day: today, at, players: granted }
+          await saveStore(store)
+          send(res, 200, { ok: true, duplicate: false, day: today, granted, expiresAt: 'next midnight ET', stackcadeWheel: publicStackcadeWheel(state) })
+          return
+        } catch (err) {
+          if (err && err.conflict && attempt < 6) { await driveSleep(80 + Math.floor(Math.random() * 160)); continue }
+          throw err
+        }
+      }
     }
 
     if (action === 'admin_security_status') {
@@ -4651,11 +4802,13 @@ async function handleStackmarketBank(req, res) {
     }
 
     if (PROSHOP_ACTIONS.has(action)) {
-      if (process.env.VERCEL_ENV !== 'production' && !/^\/[a-z0-9-]+-preview\/[^/]+$/.test(DRIVE_FILE)) {
+      const previewBank = process.env.VERCEL_ENV !== 'production' && !/^\/[a-z0-9-]+-preview\/[^/]+$/.test(DRIVE_FILE)
+      // Previews may read the tackle box and rod rank, but never write the live bank.
+      if (previewBank && action !== 'proshop_status' && action !== 'proshop_cast') {
         throw new StorageUnavailable('Pro Shop preview has no isolated bank')
       }
       if (typeof account.cash !== 'number' || !Number.isFinite(account.cash)) throw new StorageUnavailable('Bank account unreadable')
-      const reply = (gear, extra = {}) => send(res, 200, { ok: true, playerId, gear, balance: Math.round(account.cash), ...extra })
+      const reply = (gear, extra = {}) => send(res, 200, { ok: true, playerId, gear, balance: Math.round(account.cash), rod: rodRankFor(state, playerId), preview: previewBank || undefined, ...extra })
       if (action === 'proshop_status') {
         reply(fishingGear.peek(state, playerId))
         return
@@ -4678,9 +4831,13 @@ async function handleStackmarketBank(req, res) {
           return
         }
         const current = fishingGear.peek(state, playerId)
-        const lureUsed = current.lure
+        // A preview never spends a lure from the live bank.
+        if (previewBank && current.lure) { send(res, 409, { ok: false, error: 'Lure casts are off on previews', previewLure: true }); return }
+        const lureUsed = previewBank ? null : current.lure
         const bucket = lureUsed ? fishingGear.gearOf(state, playerId) : null
-        const code = bucket ? fishingGear.consume(bucket) : fishingGear.encode(null, current.line)
+        // Lines are retired; the rod rank replaces them and is stamped into the signed cast.
+        if (bucket) fishingGear.consume(bucket)
+        const code = fishingGear.encode(lureUsed, null, rodIndexForCast(state, playerId))
         const cast = { player: castName, seed: crypto.randomBytes(4).readUInt32BE(0), startedAt: Date.now(), nonce: crypto.randomBytes(12).toString('hex') }
         if (code) cast.gear = code
         fishingCases.stamp(cast, code ? fishingGear.decode(code) : null)
@@ -4781,9 +4938,26 @@ async function handleStackmarketBank(req, res) {
         at: account.updatedAt,
       })
       state.fishSales = sales.slice(-FISH_SALES_MAX_HISTORY)
+      // Rod rank safety net: a sold fish counts once even if the landing report never arrived.
+      let rodResult = null
+      if (process.env.VERCEL_ENV === 'production') {
+        try {
+          if (!(state.rodRanks && state.rodRanks.seededAt)) {
+            const doc = await readFishingDocForSeed()
+            if (doc) rodRanks.seedLedger(state, doc, nowIso())
+          }
+          if (state.rodRanks && state.rodRanks.seededAt) {
+            const beforeIdx = rodRanks.rankIndexFor(rodRanks.catchesOf(state, playerId))
+            const rec = rodRanks.recordCatch(state, playerId, cast.nonce)
+            const view = rodRanks.rankView(rodRanks.catchesOf(state, playerId))
+            rodResult = { counted: Boolean(rec.counted), rank: view, rankedUp: Boolean(rec.counted) && view.index > beforeIdx }
+          }
+        } catch (err) { console.error('rod rank sell credit failed:', err && err.message) }
+      }
       await saveStore(store)
       send(res, 200, {
         ok: true,
+        rod: rodResult || undefined,
         fish: species.name,
         rarity: species.rarity,
         weight,
@@ -4926,6 +5100,10 @@ module.exports = async function handler(req, res) {
     if (!originAllowed(req)) { send(res, 403, { ok: false, error: 'Forbidden origin' }); return }
     return require('./connect4').handleWheel(req, res, creditConnect4Wheel)
   }
+  if (req.method === 'POST' && !req.bodyTooLarge && isStackcadeWheelRequest(req)) {
+    if (!originAllowed(req)) { send(res, 403, { ok: false, error: 'Forbidden origin' }); return }
+    return handleStackcadeWheelSpin(req, res)
+  }
   const arcadeBody = req.method === 'POST' && !req.arcadeTooLarge ? arcadeRequest(req) : null
   if (arcadeBody) {
     if (!originAllowed(req)) { send(res, 403, { ok: false, error: 'Forbidden origin' }); return }
@@ -5036,6 +5214,8 @@ const ARCADE_BOARDS = {
   solitaire: ['submit', () => require('./pool-leaderboard')],
   ump: ['submit_score', () => require('./ump-leaderboard')],
   wanted: ['submit_score', () => require('./wanted-leaderboard')],
+  plane: ['submit', () => require('./plane-leaderboard')],
+  golf: ['submit', () => require('./golf-leaderboard')],
 }
 
 function arcadeRequest(req) {
@@ -5135,6 +5315,158 @@ async function handleArcadePayout(req, res, body) {
     if (!res.headersSent) {
       if (err && (err.conflict || err.storage)) send(res, 503, { ok: false, error: 'Storage temporarily unavailable' })
       else send(res, 500, { ok: false, error: 'Payout unavailable' })
+    }
+  }
+}
+
+
+// ---- Stackcade Daily Wheel (1 free spin per player per Eastern Time day, CAS-protected) ----
+// Launch bonus: 1 extra spin for every player on the ET day it was granted; expires at midnight ET.
+function stackcadeBonusActive(state, today) {
+  const b = state && state.stackcadeBonus
+  return Boolean(b && typeof b === 'object' && b.day === today)
+}
+function stackcadeSpinsUsed(row, today) {
+  if (!row || row.lastDay !== today) return 0
+  return Number.isInteger(row.spinsToday) && row.spinsToday > 0 ? row.spinsToday : 1
+}
+function publicStackcadeWheel(state) {
+  const sw = require('./stackcade-wheel')
+  const today = sw.easternDay()
+  const raw = state && state.stackcadeWheel && typeof state.stackcadeWheel === 'object' && !Array.isArray(state.stackcadeWheel)
+    ? state.stackcadeWheel
+    : {}
+  const bonus = stackcadeBonusActive(state, today)
+  const allowed = 1 + (bonus ? 1 : 0)
+  const players = {}
+  const ids = new Set([...Object.keys(raw), ...(bonus ? BANK_ROSTER.map((r) => r.id) : [])])
+  for (const pid of ids) {
+    const row = raw[pid] && typeof raw[pid] === 'object' ? raw[pid] : {}
+    const used = stackcadeSpinsUsed(row, today)
+    players[pid] = {
+      lastDay: typeof row.lastDay === 'string' ? row.lastDay : null,
+      spunToday: used >= allowed,
+      spinsUsedToday: used,
+      spinsAllowed: allowed,
+      spinsLeft: Math.max(0, allowed - used),
+      bonusActive: bonus,
+      spins: Number(row.spins) || 0,
+      total: Number(row.total) || 0,
+      last: row.lastDay === today ? row.last || null : row.last || null,
+    }
+  }
+  return { today, timeZone: 'America/New_York', bonusActive: bonus, players }
+}
+
+function isStackcadeWheelRequest(req) {
+  const b = req.body
+  try {
+    if (b && typeof b === 'object' && !Buffer.isBuffer(b)) {
+      if (b.action !== 'stackcade_wheel_spin') return false
+      req.stackcadeWheelBody = b
+      return true
+    }
+    const text = Buffer.isBuffer(b) ? (b.length <= 2048 ? b.toString('utf8') : '') : (typeof b === 'string' && b.length <= 2048 ? b : '')
+    if (!text.includes('stackcade_wheel_spin')) return false
+    const parsed = JSON.parse(text)
+    if (!parsed || typeof parsed !== 'object' || parsed.action !== 'stackcade_wheel_spin') return false
+    req.stackcadeWheelBody = parsed
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function handleStackcadeWheelSpin(req, res) {
+  try {
+    const sw = require('./stackcade-wheel')
+    const session = cookieValue(req, SESSION_COOKIE_NAME)
+    const playerId = signedSessionPlayer(session)
+    const needsBank = { ok: false, error: 'Sign in to spin the Daily Wheel', needsBank: true }
+    if (!playerId || !rosterById(playerId)) { send(res, 401, needsBank); return }
+    // Preview deployments must never pay into the live bank.
+    if (process.env.VERCEL_ENV !== 'production' && !/^\/[a-z0-9-]+-preview\/[^/]+$/.test(DRIVE_FILE)) {
+      throw new StorageUnavailable('Stackcade wheel preview has no isolated bank')
+    }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const result = await bankRequestContext.run({ allowWarm: false, forceFlush: true }, async () => {
+          const store = await loadStore(true, true)
+          if (!verifySession(store.secrets, playerId, session)) return { signIn: true }
+          const state = store.state
+          const account = state.accounts[playerId]
+          if (!account || typeof account.cash !== 'number' || !Number.isFinite(account.cash)) {
+            throw new StorageUnavailable('Bank account unreadable')
+          }
+          if (!state.stackcadeWheel || typeof state.stackcadeWheel !== 'object' || Array.isArray(state.stackcadeWheel)) {
+            state.stackcadeWheel = {}
+          }
+          const today = sw.easternDay()
+          const prev = state.stackcadeWheel[playerId] || { lastDay: null, spins: 0, total: 0, last: null, ledger: [] }
+          const bonusToday = stackcadeBonusActive(state, today)
+          const allowedToday = 1 + (bonusToday ? 1 : 0)
+          const usedToday = stackcadeSpinsUsed(prev, today)
+          if (usedToday >= allowedToday) {
+            return {
+              alreadySpun: true,
+              today,
+              last: prev.last || null,
+              balance: Math.round(liveBalance(account)),
+              stackcadeWheel: publicStackcadeWheel(state),
+            }
+          }
+          const peg = sw.roll()
+          const rolled = sw.outcome(peg)
+          const payout = rolled.payout
+          if (!sw.PAYOUTS.has(payout)) throw new Error('Invalid stackcade wheel payout')
+          const spinId = 'sw-' + today + '-' + crypto.randomBytes(6).toString('hex')
+          const at = nowIso()
+          account.cash = Math.round(liveBalance(account)) + payout
+          account.updatedAt = at
+          const entry = { id: spinId, day: today, peg, wedge: rolled.wedge, label: rolled.label, kind: rolled.kind, payout, at }
+          const prevLedger = Array.isArray(prev.ledger) ? prev.ledger : []
+          state.stackcadeWheel[playerId] = {
+            lastDay: today,
+            spinsToday: usedToday + 1,
+            spins: (Number(prev.spins) || 0) + 1,
+            total: (Number(prev.total) || 0) + payout,
+            last: entry,
+            ledger: [...prevLedger, { id: spinId, day: today, peg, payout, at }].slice(-60),
+          }
+          await saveStore(store)
+          return {
+            ok: true,
+            today,
+            spinId,
+            peg,
+            wedge: rolled.wedge,
+            label: rolled.label,
+            kind: rolled.kind,
+            payout,
+            balance: Math.round(account.cash),
+            stackcadeWheel: publicStackcadeWheel(state),
+          }
+        })
+        if (result.signIn) { send(res, 401, needsBank); return }
+        if (result.alreadySpun) {
+          send(res, 409, { ok: false, alreadySpun: true, error: 'Already spun today — resets at midnight ET', ...result })
+          return
+        }
+        send(res, 200, result)
+        return
+      } catch (err) {
+        if (err && err.conflict && attempt < 6) {
+          await driveSleep(80 + Math.floor(Math.random() * 160))
+          continue
+        }
+        throw err
+      }
+    }
+  } catch (err) {
+    console.error('stackcade wheel error:', err && err.message)
+    if (!res.headersSent) {
+      if (err && (err.conflict || err.storage)) send(res, 503, { ok: false, error: 'Storage temporarily unavailable' })
+      else send(res, 500, { ok: false, error: 'Wheel unavailable' })
     }
   }
 }

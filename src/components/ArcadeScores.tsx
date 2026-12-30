@@ -14,7 +14,7 @@ type Entry = {
 type SortKey = 'rank' | 'player' | 'score' | 'wins' | 'losses'
 
 const API = '/api/pool-leaderboard'
-const GAME_NAMES: Record<ArcadeGame, string> = { pool: '8 Ball Stack', solitaire: 'Stack Solitaire', neon: 'Neon Rocket arcade', roulette: 'roulette arcade', flappy: 'Flappy Phoenix arcade' }
+const GAME_NAMES: Record<ArcadeGame, string> = { pool: '8 Ball Stack', solitaire: 'Stackitaire', neon: 'Neon Rocket arcade', roulette: 'roulette arcade', flappy: 'Flappy Phoenix arcade' }
 
 async function post(body: Record<string, unknown>) {
   const res = await fetch(API, {
@@ -142,7 +142,7 @@ export function ArcadeBoard({ game, board }: { game: ArcadeGame; board: ArcadeBo
   return (
     <div className="arcade-board" data-testid={game + '-leaderboard'}>
       <div className="arcade-board-head">
-        <h3>{game === 'pool' ? '8 BALL STACK LEADERBOARD' : game === 'solitaire' ? 'STACK SOLITAIRE LEADERBOARD' : game === 'neon' ? 'NEON ROCKET ARCADE LEADERBOARD' : game === 'flappy' ? 'FLAPPY PHOENIX ARCADE LEADERBOARD' : 'ROULETTE ARCADE LEADERBOARD'}</h3>
+        <h3>{game === 'pool' ? '8 BALL STACK LEADERBOARD' : game === 'solitaire' ? 'STACKITAIRE LEADERBOARD' : game === 'neon' ? 'NEON ROCKET ARCADE LEADERBOARD' : game === 'flappy' ? 'FLAPPY PHOENIX ARCADE LEADERBOARD' : 'ROULETTE ARCADE LEADERBOARD'}</h3>
         <button type="button" onClick={() => void board.refresh()}>Refresh</button>
       </div>
       {rows.length > 0 ? (

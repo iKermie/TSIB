@@ -1,0 +1,181 @@
+.stkc-hub,
+.stkc-game-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.stkc-kicker {
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #ff4655;
+  text-transform: uppercase;
+}
+
+.stkc-hub-title {
+  margin: 2px 0 4px;
+  font-size: 1.9rem;
+  line-height: 1.1;
+}
+
+.stkc-hub-sub {
+  margin: 0;
+  color: #9aa7ba;
+  font-size: 0.92rem;
+}
+
+.stkc-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.stkc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: 14px;
+  background: linear-gradient(155deg, rgba(19, 26, 38, 0.95), rgba(11, 16, 24, 0.97));
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-top: 2px solid var(--stkc-accent, #ff4655);
+  text-decoration: none;
+  color: inherit;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.stkc-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--stkc-accent, #ff4655);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
+}
+
+.stkc-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.stkc-card-icon {
+  font-size: 1.65rem;
+  line-height: 1;
+}
+
+.stkc-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.stkc-badge-new {
+  font-size: 0.66rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #ff4655;
+  color: #fff;
+}
+
+.stkc-badge-pay {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd7e8;
+}
+
+.stkc-card-title {
+  margin: 2px 0 0;
+  font-size: 1.12rem;
+  color: #f4f7fc;
+}
+
+.stkc-card-desc {
+  margin: 0;
+  font-size: 0.84rem;
+  color: #96a4b8;
+  line-height: 1.4;
+  flex: 1;
+}
+
+.stkc-card-foot {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+}
+
+.stkc-card-cta {
+  font-weight: 800;
+  color: var(--stkc-accent, #7ce8ff);
+}
+
+.stkc-card-host {
+  font-size: 0.74rem;
+  color: #7c8ca3;
+}
+
+.stkc-game-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(15, 21, 31, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.stkc-back-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  background: #141d2b;
+  color: #f0f5fc;
+  padding: 7px 12px;
+  font-weight: 700;
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+.stkc-back-btn:hover { background: #1e2b40; }
+
+.stkc-game-crumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.92rem;
+}
+
+.stkc-payout-pill {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(245, 197, 66, 0.14);
+  border: 1px solid rgba(245, 197, 66, 0.35);
+  color: #ffe17d;
+}
+
+.stkc-game-host {
+  min-width: 0;
+}
+
+@media (max-width: 960px) {
+  .stkc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 600px) {
+  .stkc-grid { grid-template-columns: 1fr; }
+  .stkc-hub-title { font-size: 1.55rem; }
+}

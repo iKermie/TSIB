@@ -13,6 +13,7 @@ const crypto = require('node:crypto')
 const { getVercelOidcToken } = require('@vercel/oidc')
 const fishingGear = require('./fishing-gear')
 const fishingCases = require('./fishing-cases')
+const rodRanks = require('./rod-ranks')
 
 const MAX_ENTRIES = 50
 const MAX_BODY_BYTES = 8 * 1024
@@ -431,6 +432,79 @@ async function authenticatedPlayer(req) {
   return { playerId: session.playerId, player: session.player }
 }
 
+
+// ---- Rod ranks: count every landed fish once, in the bank (state.rodRanks), CAS-protected. ----
+// Production only: a preview must never write the live bank.
+async function bankBatchWrite(text, revision) {
+  const res = await fetch(driveUrl(BANK_DRIVE, 'batch'), {
+    method: 'POST',
+    headers: { ...(await driveAuth()), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ops: [{ op: 'write', path: BANK_FILE, content: Buffer.from(text).toString('base64') }], ifRevision: revision, flush: true }),
+  })
+  if (res.status === 409 || res.status === 429) { try { await res.text() } catch {} try { await driveFlush(BANK_DRIVE) } catch {} return false }
+  if (!res.ok) { try { await res.text() } catch {} throw new StorageUnavailable('Bank write failed: ' + res.status) }
+  return true
+}
+
+async function readBankDoc(fresh) {
+  const r = fresh ? await driveReadFresh(BANK_DRIVE, BANK_FILE) : await driveRead(BANK_DRIVE, BANK_FILE)
+  if (r.status !== 200) throw new StorageUnavailable('Bank file missing')
+  let parsed
+  try { parsed = JSON.parse(r.text) } catch { throw new StorageUnavailable('Bank file unreadable') }
+  if (!parsed || typeof parsed !== 'object' || !parsed.state || typeof parsed.state !== 'object') throw new StorageUnavailable('Bank file unreadable')
+  return { parsed, revision: r.revision }
+}
+
+// Rod ranks for display. Before the production seed runs, show the provable history.
+function ranksFromBank(state, fishingDoc) {
+  if (rodRanks.ledgerOf(state) && state.rodRanks.seededAt) return rodRanks.allRanks(state)
+  const { counts } = rodRanks.historyCounts(state, fishingDoc)
+  const out = {}
+  for (const row of BANK_ROSTER) out[row.id] = { player: row.name, ...rodRanks.rankView(counts[row.id] || 0) }
+  return out
+}
+
+async function publicRodRanks(fishingDoc) {
+  try {
+    const { parsed } = await readBankDoc(false)
+    return ranksFromBank(parsed.state, fishingDoc)
+  } catch {
+    return null
+  }
+}
+
+// Credits one landed fish to the signed-in Stacker, only when the cast was made under their own name.
+async function creditLandedFish(req, cast) {
+  if (process.env.VERCEL_ENV !== 'production') return null
+  if (cast.sunken !== undefined) return null
+  const who = await authenticatedPlayer(req)
+  if (!who) return null
+  const castOwner = rodRanks.rosterIdByName(cleanName(cast.player) || '')
+  if (castOwner !== who.playerId) return null
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const { parsed, revision } = await readBankDoc(true)
+    const state = parsed.state
+    let changed = false
+    if (!(rodRanks.ledgerOf(state) && state.rodRanks.seededAt)) {
+      let doc = null
+      try { doc = (await loadDoc(true)).doc } catch { doc = null }
+      changed = rodRanks.seedLedger(state, doc, new Date().toISOString()) || changed
+    }
+    const beforeIdx = rodRanks.rankIndexFor(rodRanks.catchesOf(state, who.playerId))
+    const res = rodRanks.recordCatch(state, who.playerId, cast.nonce)
+    changed = changed || res.counted
+    const view = rodRanks.rankView(rodRanks.catchesOf(state, who.playerId))
+    if (changed) {
+      const version = (Number(parsed.bankVersion) || 0) + 1
+      const text = JSON.stringify({ ...parsed, state, bankVersion: version })
+      const ok = await bankBatchWrite(text, revision)
+      if (!ok) { await driveSleep(80 + Math.floor(Math.random() * 160)); continue }
+    }
+    return { playerId: who.playerId, counted: Boolean(res.counted), rank: view, rankedUp: Boolean(res.counted) && view.index > beforeIdx, previous: rodRanks.RANKS[beforeIdx].name }
+  }
+  throw new StorageUnavailable('Bank busy')
+}
+
 // ---- GET cache + rate limit (own in-memory state, per warm instance) ----
 const GET_CACHE_MS = 5000
 const GET_LIMIT = 120
@@ -519,6 +593,8 @@ module.exports = async function handler(req, res) {
       if (!body) {
         const loaded = await loadDoc(false)
         body = { ok: true, entries: normalize(loaded.entries) }
+        const ranks = await publicRodRanks(loaded.doc)
+        if (ranks) body.rodRanks = ranks
         getCache = { at: Date.now(), body }
       }
       res.setHeader('Cache-Control', 'no-store, max-age=0')
@@ -620,7 +696,10 @@ module.exports = async function handler(req, res) {
         const next = { ...c, armed: false, nonce: cast.nonce, caughtAt: new Date().toISOString() }
         return { write: withDoc(loaded, { entries: loaded.entries, usedCasts: loaded.usedCasts, calhoun: next }), status: 200, body: { ok: true, ...calhounBody() } }
       })
-      send(res, outcome.status, outcome.body)
+      // Rod rank: every landed fish counts once (retries of the same cast are ignored).
+      let rod = null
+      try { rod = await creditLandedFish(req, cast) } catch (err) { console.error('rod rank credit failed:', err && err.message) }
+      send(res, outcome.status, rod ? { ...outcome.body, rod } : outcome.body)
       return
     }
 

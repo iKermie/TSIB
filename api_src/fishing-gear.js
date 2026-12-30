@@ -11,6 +11,7 @@ const LINES = {
   braided: { id: 'braided', name: 'Braided', price: 2000, ceiling: 0.2 },
   titanium: { id: 'titanium', name: 'Titanium', price: 7500, ceiling: 0.4 },
 }
+const rodRanks = require('./rod-ranks')
 const MAX_WEIGHT = 500
 const MAX_PACKS = 10
 const MAX_PURCHASES = 60
@@ -30,24 +31,38 @@ function rng(seed) {
   }
 }
 
-function encode(lure, line) {
-  const code = (isLure(lure) ? lure : '') + ':' + (isLine(line) ? line : '')
-  return code === ':' ? '' : code
+// Gear code: "lure:line" (legacy casts) or "lure:line:rN" where N is the rod rank index (1-24).
+const ROD_RE = /^r([1-9]|1[0-9]|2[0-4])$/
+function encode(lure, line, rod) {
+  const base = (isLure(lure) ? lure : '') + ':' + (isLine(line) ? line : '')
+  const r = Number.isInteger(rod) && rod > 0 && rod < rodRanks.RANKS.length ? rod : 0
+  if (base === ':' && !r) return ''
+  return r ? base + ':r' + r : base
 }
 function decode(code) {
   if (typeof code !== 'string' || code.length > 32) return null
   const parts = code.split(':')
-  if (parts.length !== 2) return null
+  if (parts.length !== 2 && parts.length !== 3) return null
   const [lure, line] = parts
-  if ((lure && !isLure(lure)) || (line && !isLine(line)) || (!lure && !line)) return null
-  return { lure: lure || null, line: line || null }
+  if ((lure && !isLure(lure)) || (line && !isLine(line))) return null
+  let rod = 0
+  if (parts.length === 3) {
+    const m = ROD_RE.exec(parts[2])
+    if (!m) return null
+    rod = Number(m[1])
+  }
+  if (!lure && !line && !rod) return null
+  return { lure: lure || null, line: line || null, rod }
 }
 
 // Only called for casts that carry gear. Plain casts keep the original roll.
 function rollBoosted(seed, speciesList, baseTiers, gear) {
   const lure = gear.lure ? LURES[gear.lure] : null
   const line = gear.line ? LINES[gear.line] : null
-  const tiers = (lure && lure.tiers) || baseTiers
+  const rod = Number.isInteger(gear.rod) && gear.rod > 0 ? gear.rod : 0
+  const perk = rodRanks.perksFor(rod)
+  const lureTiers = (lure && lure.tiers) || baseTiers
+  const tiers = rod ? rodRanks.shiftedTiers(lureTiers, rod) : lureTiers
   const rand = rng(seed)
   const total = tiers.reduce((a, b) => a + b, 0)
   let pick = rand() * total
@@ -59,8 +74,8 @@ function rollBoosted(seed, speciesList, baseTiers, gear) {
   }
   const pool = speciesList.filter((s) => s.tier === tier)
   const species = pool[Math.floor(rand() * pool.length) % pool.length]
-  const span = (species.wMax - species.wMin) * (1 + (line ? line.ceiling : 0))
-  const raw = (species.wMin + rand() * span) * (lure ? lure.weightMul : 1)
+  const span = (species.wMax - species.wMin) * (1 + (line ? line.ceiling : 0) + (rod ? perk.ceiling : 0))
+  const raw = (species.wMin + rand() * span) * (lure ? lure.weightMul : 1) * (rod ? perk.weightMul : 1)
   const weight = Math.min(MAX_WEIGHT, Math.round(raw * 10) / 10)
   return { species, weight }
 }
@@ -97,7 +112,8 @@ function view(g) {
 // Mutates g and account. Returns { error, status } or { duplicate }.
 function buy(g, account, itemId, requestId, now) {
   if (typeof requestId !== 'string' || !RID.test(requestId)) return { status: 400, error: 'Invalid purchase request' }
-  const item = isLure(itemId) ? LURES[itemId] : isLine(itemId) ? LINES[itemId] : null
+  if (isLine(itemId)) return { status: 400, error: 'Lines are retired — rod ranks upgrade your rod as you catch fish' }
+  const item = isLure(itemId) ? LURES[itemId] : null
   if (!item) return { status: 400, error: 'Unknown item' }
   const prev = g.purchases.find((p) => p && p.requestId === requestId)
   if (prev) {

@@ -11,6 +11,8 @@ const GAMES = {
   solitaire: { ttl: 7 * 24 * 60 * 60 * 1000 },
   ump: { ttl: 60 * 60 * 1000 },
   wanted: { ttl: 3 * 60 * 60 * 1000 },
+  plane: { ttl: 30 * 60 * 1000 },
+  golf: { ttl: 60 * 60 * 1000 },
 }
 const MAX_RUNS = 1500
 const RECENT = 20
@@ -28,6 +30,8 @@ function basePayout(game, r) {
   if (game === 'solitaire') return 50 + Math.floor(Math.max(0, r.score) / 20)
   if (game === 'ump') return Math.floor(Math.max(0, r.score) / 20)
   if (game === 'wanted') return Math.min(WANTED_RUN_MAX, Math.max(0, r.level) * 3)
+  if (game === 'plane') return Math.floor(Math.max(0, r.score) / 15)
+  if (game === 'golf') return Math.floor(Math.max(0, r.score) / 10)
   throw new Error('Unknown arcade game')
 }
 
@@ -113,7 +117,7 @@ function credit(state, playerId, game, claim, now = Date.now()) {
   if (!led.games || typeof led.games !== 'object') led.games = {}
   if (!Array.isArray(led.recent)) led.recent = []
   let runs = (Array.isArray(led.runs) ? led.runs : []).filter((r) => Array.isArray(r) && r[2] > now - 120000)
-  const id = game[0] + claim.nonce
+  const id = (game === 'plane' || game === 'golf' ? game + ':' : game[0]) + claim.nonce
   if (runs.some((r) => r[0] === id) || claim.startedAt <= (Number(led.floor) || 0)) {
     const seen = led.recent.find((r) => r && r.id === id)
     return { duplicate: true, payout: seen ? seen.payout : 0, base: seen ? seen.base : 0, pb: seen ? seen.pb : 0, top: seen ? seen.top : 0 }

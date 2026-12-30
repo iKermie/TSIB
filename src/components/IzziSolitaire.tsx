@@ -972,10 +972,10 @@ export function IzziSolitaire() {
       <div className="vs-hud">
         <div className="vs-title-block">
           <div className="kicker">Izzi&apos;s Profile Arcade · Klondike</div>
-          <h2>STACK SOLITAIRE</h2>
+          <h2>STACKITAIRE</h2>
         </div>
 
-        <div className="vs-stat-chips" aria-label="Stack Solitaire stats">
+        <div className="vs-stat-chips" aria-label="Stackitaire stats">
           <div className="vs-chip">
             <span>SCORE</span>
             <b data-testid="vs-score">{game.score}</b>
@@ -1256,7 +1256,7 @@ export function IzziSolitaire() {
 
         {/* Win overlay */}
         {won && (
-          <div className="vs-win-overlay" role="dialog" aria-label="Stack Solitaire Victory" data-testid="vs-win">
+          <div className="vs-win-overlay" role="dialog" aria-label="Stackitaire Victory" data-testid="vs-win">
             <div className="vs-win-card">
               <div className="vs-win-kicker">ROUND WON · FLAWLESS</div>
               <h3>CLUTCH // ACE</h3>

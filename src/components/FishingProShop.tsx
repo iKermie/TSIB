@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { BANK_ROSTER, fetchSession, getRememberChoice } from '../stackmarketBank'
 import { RememberBrowser } from './RememberBrowser'
+import { RodRankLadder, RodRankPanel, isRodRank, type RodRank } from './RodRank'
 import './FishingProShop.css'
 
 // Stack Pro Shop. Prices and boosts here are labels only; the bank charges and rolls on the server.
@@ -15,7 +16,7 @@ export interface Gear {
   lure: LureId | null
   line: LineId | null
 }
-export interface Boosted { fishId: string; weight: number; lure: LureId | null; line: LineId | null }
+export interface Boosted { fishId: string; weight: number; lure: LureId | null; line: LineId | null; rod?: number; reelLoss?: number; noSnapRare?: boolean }
 interface ShopReply {
   ok?: boolean
   error?: string
@@ -25,6 +26,8 @@ interface ShopReply {
   seed?: number
   castToken?: string
   boosted?: Boosted | null
+  rod?: RodRank
+  preview?: boolean
 }
 
 interface Item { id: ItemId; slot: 'lure' | 'line'; name: string; price: number; casts?: number; color: string; effect: string; detail: string }
@@ -33,14 +36,12 @@ export const SHOP_ITEMS: Item[] = [
   { id: 'spinner', slot: 'lure', name: 'Spinner', price: 500, casts: 25, color: '#cfd6df', effect: '+15% fish weight', detail: 'Reliable bump on every catch.' },
   { id: 'glow', slot: 'lure', name: 'Glow Jig', price: 1500, casts: 25, color: '#4fd1a5', effect: 'Better rare odds', detail: 'Rare+ chance 27% → 37%. Mythic odds double. Sunken Cases 1.5×.' },
   { id: 'golden', slot: 'lure', name: 'Golden Lure', price: 5000, casts: 10, color: '#ffd73c', effect: '+50% weight + rarity', detail: 'Rare+ chance 55%. Mythic odds about 6×. Sunken Cases 2.5×.' },
-  { id: 'braided', slot: 'line', name: 'Braided', price: 2000, color: '#7fb7c9', effect: 'Big fish fight weaker', detail: 'Half the reel loss on Rare+. +20% weight ceiling.' },
-  { id: 'titanium', slot: 'line', name: 'Titanium', price: 7500, color: '#b56cff', effect: 'Heavy fish never snap', detail: 'No snaps on Rare+. +40% weight ceiling.' },
 ]
 const byId = (id: string | null | undefined) => SHOP_ITEMS.find((i) => i.id === id) ?? null
 const money = (n: number) => Math.round(n).toLocaleString('en-US')
 
 export const EMPTY_GEAR: Gear = { lures: { spinner: 0, glow: 0, golden: 0 }, lines: [], lure: null, line: null }
-export const hasGear = (g: Gear | null) => Boolean(g && (g.lure || g.line))
+export const hasGear = (g: Gear | null) => Boolean(g && g.lure)
 
 function requestId() {
   const b = new Uint8Array(16)
@@ -110,7 +111,6 @@ function Icon({ item }: { item: Item }) {
 export function GearBadge({ gear }: { gear: Gear | null }) {
   if (!gear || !hasGear(gear)) return null
   const lure = byId(gear.lure)
-  const line = byId(gear.line)
   return (
     <div className="fps-badge" data-testid="proshop-badge">
       {lure && (
@@ -118,11 +118,7 @@ export function GearBadge({ gear }: { gear: Gear | null }) {
           <i aria-hidden="true" />{lure.name} <b>{gear.lures[gear.lure as LureId]} left</b>
         </span>
       )}
-      {line && (
-        <span style={{ ['--fps-c' as string]: line.color }} data-testid="proshop-badge-line">
-          <i aria-hidden="true" />{line.name} line
-        </span>
-      )}
+
     </div>
   )
 }
@@ -149,6 +145,8 @@ export function FishingProShop({ session, gear, gearError, balance, onGear, onRe
   const [pin, setPin] = useState('')
   const lock = useRef(false)
   const pid = session?.playerId ?? null
+  const [rod, setRod] = useState<RodRank | null>(null)
+  useEffect(() => { setRod(null) }, [pid])
 
   useEffect(() => { setConfirm(null); setError(''); setNote('') }, [pid])
 
@@ -157,6 +155,9 @@ export function FishingProShop({ session, gear, gearError, balance, onGear, onRe
     setOpen(next)
     if (next && !pid) {
       void fetchSession().then((s) => { if (s) onSession(s.playerId) })
+    }
+    if (next && pid) {
+      void loadGear(pid).then((r) => { if (isRodRank(r.data?.rod)) setRod(r.data.rod) })
     }
   }
 
@@ -181,6 +182,7 @@ export function FishingProShop({ session, gear, gearError, balance, onGear, onRe
     lock.current = false; setBusy(null)
     if (r.status === 401) { onSession(null); return false }
     if (r.data?.gear) onGear(pid, r.data.gear, r.data.balance)
+    if (isRodRank(r.data?.rod)) setRod(r.data.rod)
     if (r.status === 200 && r.data?.ok) { setNote(done); return true }
     const dropped = r.status === 0 || r.status >= 500
     setError(dropped ? 'Couldn’t reach the bank. Try again.' : r.data?.error || 'That didn’t work. Try again.')
@@ -199,8 +201,8 @@ export function FishingProShop({ session, gear, gearError, balance, onGear, onRe
   }
 
   const lure = gear ? byId(gear.lure) : null
-  const line = gear ? byId(gear.line) : null
-  const summary = [lure && gear ? lure.name + ' · ' + gear.lures[gear.lure as LureId] + ' casts left' : '', line ? line.name + ' line' : ''].filter(Boolean).join('  /  ')
+
+  const summary = [lure && gear ? lure.name + ' · ' + gear.lures[gear.lure as LureId] + ' casts left' : '', ''].filter(Boolean).join('  /  ')
 
   const card = (item: Item) => {
     const g = gear ?? EMPTY_GEAR
@@ -257,7 +259,7 @@ export function FishingProShop({ session, gear, gearError, balance, onGear, onRe
         <span className="fps-logo" aria-hidden="true"><Icon item={SHOP_ITEMS[2]} /></span>
         <span className="fps-bar-copy">
           <b>Pro Shop</b>
-          <small data-testid="proshop-summary">{summary || 'Lures and stronger line for bigger catches'}</small>
+          <small data-testid="proshop-summary">{summary || 'Lures plus rod ranks for bigger catches'}</small>
         </span>
         <span className="fps-chev">{open ? 'Close' : 'Open shop'}</span>
       </button>
@@ -288,8 +290,12 @@ export function FishingProShop({ session, gear, gearError, balance, onGear, onRe
           <div className="fps-group"><h4 className="fps-label">Lures <small>One at a time · each cast uses one</small></h4>
             <div className="fps-grid lures">{SHOP_ITEMS.filter((i) => i.slot === 'lure').map(card)}</div>
           </div>
-          <div className="fps-group"><h4 className="fps-label">Line <small>Permanent upgrades · one equipped</small></h4>
-            <div className="fps-grid lines">{SHOP_ITEMS.filter((i) => i.slot === 'line').map(card)}</div>
+          <div className="fps-group rr-shop" data-testid="proshop-rod-ranks">
+            <h4 className="fps-label">Rod Ranks <small>Every fish you land counts · rank up automatically</small></h4>
+            {pid && rod
+              ? <RodRankPanel rank={rod} who={session?.name} />
+              : <p className="fps-rod-note">{pid ? 'Loading your rod rank…' : 'Sign in to see your rod rank and progress.'} Rod ranks replaced the Braided and Titanium lines. Anyone who bought a line gets their StackCash back.</p>}
+            <RodRankLadder current={pid ? rod : null} />
           </div>
         </div>
       )}

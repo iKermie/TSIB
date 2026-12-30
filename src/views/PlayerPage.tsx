@@ -1,15 +1,8 @@
 import { ProfileShowcase } from '../components/ProfileShowcase'
+import { PLAYER_GAME_SLUG } from './Stackcade'
 import { MAIN_ROSTER_ORDER, rosterByName, stack } from '../data'
 import { ALTERNATE_ORDER } from '../data/alternateStackers'
 import { AgentIcon, Shape, TierPill } from '../components/ui'
-import { RyanRoulette } from '../components/RyanRoulette'
-import { FlappyPhoenix } from './FlappyPhoenix'
-import { NeonRocket } from './NeonRocket'
-import { FindLuigi } from '../components/FindLuigi'
-import { NormUmp } from '../components/NormUmp'
-import { KirstenPool } from '../components/KirstenPool'
-import { KermieBlackjack } from '../components/KermieBlackjack'
-import { ChinConnect4 } from '../components/ChinConnect4'
 import { agentIcon, isOvertime, meetCard, meetCardWebp, rankLabel } from '../lib/assets'
 import { duoExtremes, mapExtremes, overallRank, weeklyHistory } from '../lib/players'
 import { WEEKLY_DROPS } from '../data/weeklyRankings'
@@ -49,11 +42,13 @@ export function PlayerPage({
   onBack,
   onOpenPlayer,
   onOpenMatch,
+  onGo,
 }: {
   name: string
   onBack: () => void
   onOpenPlayer: (name: string) => void
   onOpenMatch: (match: Match) => void
+  onGo?: (next: string) => void
 }) {
   const member = rosterByName(name)
   if (!member) {
@@ -138,42 +133,26 @@ export function PlayerPage({
         </div>
       </section>
 
-      {member.name === 'Chin' && (
-        <section className="section profile-arcade" data-testid="profile-connect4">
-          <ChinConnect4 />
-        </section>
-      )}
-      {member.name === 'Ryan' && <RyanRoulette />}
-      {member.name === 'Kermie' && (
-        <section className="section profile-arcade" data-testid="profile-blackjack">
-          <KermieBlackjack />
-        </section>
-      )}
-      {member.name === 'Coach Sully' && (
-        <section className="section profile-arcade" data-testid="profile-flappy">
-          <FlappyPhoenix embedded />
-        </section>
-      )}
-      {member.name === 'Ian' && (
-        <section className="section profile-arcade" data-testid="profile-neon">
-          <NeonRocket embedded />
-        </section>
-      )}
-      {member.name === 'Mattio' && (
-        <section className="section profile-arcade" data-testid="profile-wanted">
-          <FindLuigi />
-        </section>
-      )}
-      {member.name === 'Kirsten' && (
-        <section className="section profile-arcade" data-testid="profile-pool">
-          <KirstenPool />
-        </section>
-      )}
-      {member.name === 'Norm' && (
-        <section className="section profile-arcade" data-testid="profile-ump">
-          <NormUmp />
-        </section>
-      )}
+      {(() => {
+        const sig = PLAYER_GAME_SLUG[member.name]
+        const target = sig ? `stackcade/${sig.slug}` : 'stackcade'
+        return (
+          <section className="profile-stackcade-bar" data-testid="profile-stackcade-link">
+            <span>
+              {sig ? <>Games moved to <b>Stackcade</b> — play {member.name}&apos;s <b>{sig.label}</b> &amp; leaderboard there.</> : <>Games moved to <b>Stackcade</b>.</>}
+            </span>
+            <a
+              className="ghost profile-stackcade-btn"
+              href={`#/${target}`}
+              onClick={(e) => {
+                if (onGo) { e.preventDefault(); onGo(target) }
+              }}
+            >
+              Play in Stackcade →
+            </a>
+          </section>
+        )
+      })()}
 
       <section className="section">
         <div className="section-head">

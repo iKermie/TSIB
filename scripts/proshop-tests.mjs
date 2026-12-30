@@ -221,9 +221,11 @@ t('purchase debits, stores and equips; replay is idempotent', async () => {
   assert.equal(gearDisk('kermie').lure, 'glow')
   const w = disk().state.wagerTotals
   const w0 = JSON.stringify(w || null)
-  assert.equal((await buy(k, 'kermie', 'braided')).status, 200)
+  // Lines are retired in favour of rod ranks and can no longer be bought.
+  assert.equal((await buy(k, 'kermie', 'braided')).status, 400)
+  assert.equal((await buy(k, 'kermie', 'titanium')).status, 400)
   assert.equal(JSON.stringify(disk().state.wagerTotals || null), w0)
-  assert.equal((await buy(k, 'kermie', 'braided')).status, 409)
+  assert.equal((await buy(k, 'kermie', 'braided')).status, 400)
   assert.equal((await buy(k, 'kermie', '__proto__')).status, 400)
   assert.equal((await buy(k, 'kermie', 'spinner', 'nope')).status, 400)
 })
@@ -271,11 +273,12 @@ t('lure casts count down server-side and expire', async () => {
 t('boosted casts post and sell at the server-rolled fish', async () => {
   const i = await player('ian')
   assert.equal((await buy(i, 'ian', 'golden')).status, 200)
-  assert.equal((await buy(i, 'ian', 'titanium')).status, 200)
+  // A cast issued before the rework can still carry a line; it keeps working until it expires.
+  await mutateDisk((s) => { const g = s.fishingGear.ian; g.lines = ['titanium']; g.line = 'titanium' })
   for (let n = 0; n < 3; n++) {
     const c = await cast(i, 'ian')
     const g = shop.decode(tokenOf(c.data.castToken).gear)
-    assert.deepEqual(g, { lure: 'golden', line: 'titanium' })
+    assert.deepEqual(g, { lure: 'golden', line: null, rod: 0 })
     const want = shop.rollBoosted(c.data.seed, S, TW, g)
     assert.equal(c.data.boosted.fishId, want.species.id); assert.equal(c.data.boosted.weight, want.weight)
     advance(3000)
@@ -298,12 +301,15 @@ t('boosted casts post and sell at the server-rolled fish', async () => {
   advance(3000)
   assert.equal((await sell(i, 'ian', forged)).status, 400)
   assert.equal((await post(i, 'Ian', forged)).status, 400)
-  // Line alone boosts without writing the bank.
+  // An owned line no longer boosts new casts, and a plain cast writes nothing.
   await equip(i, 'ian', 'lure', null)
   const v = disk().bankVersion
   const l = await cast(i, 'ian')
-  assert.equal(l.data.boosted.line, 'titanium'); assert.equal(l.data.boosted.lure, null)
+  assert.equal(l.status, 200)
+  assert.equal(l.data.boosted, null); assert.equal(tokenOf(l.data.castToken).gear, undefined)
   assert.equal(disk().bankVersion, v)
+  // Legacy line tokens still decode and roll with the line.
+  assert.deepEqual(shop.decode('golden:titanium'), { lure: 'golden', line: 'titanium', rod: 0 })
 })
 
 t('heaviest boosted catches are accepted by both APIs', async () => {
@@ -352,7 +358,9 @@ t('boost values are positive but well below lure cost', async () => {
 t('UI wiring uses the server-served boosted catch', async () => {
   const ui = fs.readFileSync(path.join(root, 'src/components/FishingProShop.tsx'), 'utf8')
   const game = fs.readFileSync(path.join(root, 'src/components/StackFishing.tsx'), 'utf8')
-  for (const it of [...Object.values(shop.LURES), ...Object.values(shop.LINES)]) assert(ui.includes("id: '" + it.id + "'") && ui.includes('price: ' + it.price + ','), it.id)
+  for (const it of Object.values(shop.LURES)) assert(ui.includes("id: '" + it.id + "'") && ui.includes('price: ' + it.price + ','), it.id)
+  for (const it of Object.values(shop.LINES)) assert(!ui.includes("id: '" + it.id + "'"), it.id + ' retired from the shop')
+  assert(ui.includes('RodRankLadder'))
   assert(game.includes('<FishingProShop') && game.includes('<GearBadge') && game.includes('g.boosted.weight'))
   assert(!fs.readFileSync(path.join(root, 'api_backup/stackmarket-bank.js'), 'utf8').includes('_previewSeed'))
   assert(fs.readFileSync(path.join(root, 'api_backup/fishing-leaderboard.js'), 'utf8').includes('rollBoosted'))
