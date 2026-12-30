@@ -43,7 +43,7 @@ export const STACKCADE_GAMES: StackcadeGameMeta[] = [
     slug: 'plane',
     title: 'Pile-t Plane Landing',
     icon: '✈️',
-    tagline: 'Crosswind approach, flaps, landing gear & flare physics.',
+    tagline: 'Crosswind approach, flaps & flare physics.',
     payoutBadge: 'Up to 66 SC / landing',
     accent: '#38bdf8',
     isNew: true,

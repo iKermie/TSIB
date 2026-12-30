@@ -208,10 +208,10 @@ console.log('2) Stackcade Daily Wheel auth, 1 spin/ET day, ledger & concurrent r
 // ============================================================================
 // 3. Plane Landing Simulator physics, server validation & SC payout
 // ============================================================================
-console.log('3) Plane Landing physics, gear-up crash = 0, server replay & SC payout')
+console.log('3) Plane Landing physics, automatic gear, server replay & SC payout')
 {
   // Helper: fly a scripted autopilot approach for any seed to verify safe touchdown
-  function flyAutopilot(seed, deployGear) {
+  function flyAutopilot(seed, oldGear = true) {
     const sc = planeSim.scenarioFromSeed(seed)
     let st = planeSim.initialState(sc)
     const events = []
@@ -224,7 +224,7 @@ console.log('3) Plane Landing physics, gear-up crash = 0, server replay & SC pay
       if (st.alt < 6 && st.x > 60) pitch = 3.2 // gentle flare
       const bank = Math.max(-14, Math.min(14, -st.lateral * 0.45 - sc.crosswind * 1.15))
       const throttle = st.speed < 54 ? 0.66 : st.speed > 60 ? 0.34 : 0.48
-      const gear = deployGear && st.x > -700 ? 1 : 0
+      const gear = oldGear ? 1 : 0
       const ev = [st.tick, Math.round(throttle * 100), Math.round(pitch * 10) / 10, Math.round(bank * 10) / 10, 2, gear]
       if (!lastEv || ev.slice(1).join(',') !== lastEv.slice(1).join(',')) {
         events.push(ev)
@@ -235,12 +235,16 @@ console.log('3) Plane Landing physics, gear-up crash = 0, server replay & SC pay
     return { st, events }
   }
 
-  // Gear-up landing must score 0
-  const gearUp = flyAutopilot(12345, false)
-  const gearUpReplay = planeSim.replayPlane(12345, gearUp.events)
-  assert.equal(gearUpReplay.ok, true)
-  assert.equal(gearUpReplay.score, 0, 'Gear-up landing must score 0')
-  assert.equal(gearUpReplay.crashed, true)
+  // Legacy gear events do not affect automatic gear.
+  {
+    const normal = flyAutopilot(12345, true)
+    const legacyEvents = normal.events.map((ev, i) => [...ev.slice(0, 5), i % 2])
+    assert.deepEqual(planeSim.replayPlane(12345, legacyEvents), planeSim.replayPlane(12345, normal.events))
+    const crash = planeSim.replayPlane(12345, [[0, 0, -12, 20, 0, 1]])
+    assert.equal(crash.ok, true)
+    assert.equal(crash.crashed, true)
+    assert.equal(crash.score, 0, 'Crashes still score 0')
+  }
 
   // Live API flow with Kermie signed in
   const kermieJar = { c: {}, ip: '203.0.113.10' }
@@ -288,7 +292,7 @@ console.log('3) Plane Landing physics, gear-up crash = 0, server replay & SC pay
     events: [[0, 999, 0, 0, 0, 1]],
   })
   assert.equal(badRes.status, 400)
-  console.log('  PASS  Gear-up = 0, deterministic replay, SC payout (' + payRes.data.payout + ' SC), dedupe & validation')
+  console.log('  PASS  Automatic gear, crash = 0, deterministic replay, SC payout (' + payRes.data.payout + ' SC), dedupe & validation')
 }
 
 // ============================================================================
@@ -384,4 +388,85 @@ console.log('\nAll Stackcade tests passed.')
   assert.ok(golf.includes('<h3>Stacking Range Leaderboard</h3>') && !golf.includes('Driving Range'))
   assert.ok(sol.includes('STACKITAIRE</h2>') && !sol.includes('STACK SOLITAIRE'))
   console.log('ok Stackcade game names: Pile-t Plane Landing, Stacking Range, 8 Ball Stack, Stackitaire')
+}
+
+
+// ============================================================================
+// 6. Pile-t Plane Landing: Landle-style analog controls + 12 Valorant maps
+// ============================================================================
+console.log('6) Pile-t Plane Landing: 12 Valorant maps & quantized analog control replay')
+{
+  assert.equal(planeSim.VALORANT_MAPS.length, 12, 'Should have 12 Valorant maps')
+  const expectedMaps = ['ascent', 'bind', 'haven', 'split', 'icebox', 'breeze', 'fracture', 'pearl', 'lotus', 'sunset', 'abyss', 'corrode']
+  for (const id of expectedMaps) {
+    const sc = planeSim.scenarioFromSeed(424242, id)
+    assert.equal(sc.mapId, id, 'Scenario should load map ' + id)
+    assert.ok(sc.mapName && sc.runwayName && sc.runwayEnd >= 1050, 'Map metadata valid for ' + id)
+    assert.ok(Math.abs(sc.crosswind) <= 8.2, 'Fair crosswind cap on ' + id)
+  }
+
+  // Fly a landing using quantized analog stick (sx, sy) and vertical lever (-2..100) on Split
+  function flyAnalog(seed, mapId) {
+    const sc = planeSim.scenarioFromSeed(seed, mapId)
+    let st = planeSim.initialState(sc)
+    const events = []
+    let lastQ = null
+    while (!st.landed && !st.crashed && st.tick < planeSim.MAX_TICKS) {
+      const distToAim = 220 - st.x
+      const targetAlt = distToAim > 0 ? Math.min(200, distToAim * 0.072) : 0
+      const altErr = targetAlt - st.alt
+      let desiredPitch = Math.max(-8, Math.min(7, altErr * 0.18 - 0.8))
+      if (st.alt < 6 && st.x > 60) desiredPitch = 3.2
+      const desiredBank = Math.max(-14, Math.min(14, -st.lateral * 0.45 - sc.crosswind * 1.15))
+      // Map desired pitch/bank back to raw analog stick axes in [-1, 1]
+      const sy = desiredPitch >= -1.5 ? (desiredPitch + 1.5) / 16 : (desiredPitch + 1.5) / 11
+      const sx = desiredBank / 20
+      // Use brake lever (-1) briefly when fast on early approach, else proportional throttle
+      const lever = st.speed > 66 && st.x < -500 ? -1 : st.speed < 54 ? 66 : st.speed > 60 ? 34 : 48
+      const q = planeSim.quantizeAnalogControl(sx, sy, lever, 2)
+      if (!lastQ || lastQ.lever !== q.lever || lastQ.pitch !== q.pitch || lastQ.bank !== q.bank || lastQ.flaps !== q.flaps || lastQ.gear !== q.gear) {
+        events.push([st.tick, q.lever, q.pitch, q.bank, q.flaps, q.gear])
+        lastQ = q
+      }
+      st = planeSim.stepPlane(st, {
+        throttle: q.lever > 0 ? q.lever / 100 : 0,
+        brake: q.lever < 0 ? Math.min(1, -q.lever / 2) : 0,
+        pitch: q.pitch,
+        bank: q.bank,
+        flaps: q.flaps,
+        gear: q.gear === 1,
+      }, sc)
+    }
+    return { state: st, grade: planeSim.gradeTouchdown(st), events }
+  }
+
+  // Signed-in analog landing on Split must replay identically, pay exact SC, and save mapName
+  const mattioJar = { c: {}, ip: '203.0.113.11' }
+  const login = await call(bank, mattioJar, { action: 'unlock', playerId: 'mattio', pin: '1234' })
+  assert.equal(login.status, 200)
+  const startRes = await call(planeLb, mattioJar, { action: 'start', mapId: 'split' })
+  assert.equal(startRes.status, 200)
+  assert.equal(startRes.data.mapId, 'split')
+  assert.equal(startRes.data.scenario.mapId, 'split')
+
+  const analogFlight = flyAnalog(startRes.data.seed, 'split')
+  const srvReplay = planeSim.replayPlane(startRes.data.seed, analogFlight.events, 'split')
+  assert.equal(srvReplay.ok, true)
+  assert.equal(srvReplay.landed, true, 'Analog flight should land safely: ' + srvReplay.reason)
+  assert.equal(srvReplay.score, analogFlight.grade.score, 'Client & server analog scores must match 1:1')
+  assert.equal(srvReplay.mapId, 'split')
+  assert.equal(srvReplay.mapName, 'Split')
+
+  const payRes = await call(bank, mattioJar, {
+    action: 'arcade_payout',
+    arcade: 'plane',
+    runToken: startRes.data.runToken,
+    run: { events: analogFlight.events },
+  })
+  assert.equal(payRes.status, 200)
+  assert.equal(payRes.data.ok, true)
+  assert.equal(payRes.data.base, Math.floor(srvReplay.score / 15))
+  const mattioEntry = (payRes.data.entries || []).find((e) => e.player === 'Mattio')
+  assert.ok(mattioEntry && mattioEntry.mapName === 'Split', 'Leaderboard entry should record Valorant map landed')
+  console.log('  PASS  12 Valorant maps, analog stick+lever replay 1:1 (' + srvReplay.score + ' pts on Split, ' + payRes.data.payout + ' SC), automatic gear')
 }

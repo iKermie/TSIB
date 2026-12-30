@@ -45,8 +45,8 @@ function safeEqual(left, right) {
 function runSig(key, payload) {
   return b64url(crypto.createHmac('sha256', 'stack-plane-run-v1:' + key).update(payload).digest())
 }
-function issueRunToken(seed, owner) {
-  const payload = b64url(JSON.stringify({ game: 'plane', seed, startedAt: Date.now(), nonce: crypto.randomBytes(12).toString('hex'), ...(owner ? { owner } : {}) }))
+function issueRunToken(seed, owner, mapId) {
+  const payload = b64url(JSON.stringify({ game: 'plane', seed, ...(mapId ? { mapId } : {}), startedAt: Date.now(), nonce: crypto.randomBytes(12).toString('hex'), ...(owner ? { owner } : {}) }))
   return payload + '.' + runSig(signingKey(), payload)
 }
 function readRunToken(token) {
@@ -213,8 +213,10 @@ module.exports = async function handler(req, res) {
     if (action === 'start') {
       const seed = crypto.randomInt(1, 0x7fffffff)
       const owner = arcade.sessionOwner(req)
-      const runToken = issueRunToken(seed, owner)
-      return send(res, 200, { ok: true, seed, runToken, scenario: planeSim.scenarioFromSeed(seed) })
+      const requestedMap = typeof body.mapId === 'string' && body.mapId !== 'random' ? planeSim.getMapById(body.mapId) : null
+      const resolvedMap = requestedMap || planeSim.resolveMap(seed)
+      const runToken = issueRunToken(seed, owner, resolvedMap.id)
+      return send(res, 200, { ok: true, seed, mapId: resolvedMap.id, runToken, scenario: planeSim.scenarioFromSeed(seed, resolvedMap.id) })
     }
 
     if (action !== 'submit') return send(res, 400, { ok: false, error: 'Unknown action' })
@@ -226,7 +228,7 @@ module.exports = async function handler(req, res) {
     if (Date.now() - run.startedAt > RUN_TOKEN_MAX_AGE_MS) return send(res, 400, { ok: false, error: 'Flight token expired' })
     if (arcade.ownerMismatch(ctx, run)) return send(res, 403, { ok: false, error: 'Session mismatch' })
 
-    const replay = planeSim.replayPlane(run.seed, body.events)
+    const replay = planeSim.replayPlane(run.seed, body.events, run.mapId)
     if (!replay.ok) return send(res, 400, { ok: false, error: replay.error || 'Invalid flight replay' })
 
     const score = replay.score
@@ -252,6 +254,8 @@ module.exports = async function handler(req, res) {
             grade: improved ? replay.grade : prev.grade,
             sinkRate: improved ? replay.sinkRate : prev.sinkRate,
             centerline: improved ? replay.centerline : prev.centerline,
+            mapId: improved ? replay.mapId : (prev.mapId || null),
+            mapName: improved ? replay.mapName : (prev.mapName || null),
             landings: (prev.landings || 0) + (replay.landed ? 1 : 0),
             updatedAt: improved ? nowIso : prev.updatedAt,
           }
@@ -263,6 +267,8 @@ module.exports = async function handler(req, res) {
                 grade: replay.grade,
                 sinkRate: replay.sinkRate,
                 centerline: replay.centerline,
+                mapId: replay.mapId,
+                mapName: replay.mapName,
                 landings: replay.landed ? 1 : 0,
                 updatedAt: nowIso,
               }

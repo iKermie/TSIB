@@ -1,228 +1,1152 @@
-.plane-wrap {
+.plane-shell {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-}
-
-.plane-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
   gap: 12px;
-  flex-wrap: wrap;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  color: #f1f5f9;
 }
 
-.plane-kicker {
-  font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  color: #7ce8ff;
+.plane-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .plane-title {
-  margin: 2px 0 4px;
+  margin: 0;
   font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
 }
 
 .plane-sub {
-  margin: 0;
-  font-size: 0.88rem;
-  color: #9aa7ba;
-  max-width: 620px;
-}
-
-.plane-launch-btn {
-  appearance: none;
-  border: 0;
-  border-radius: 10px;
-  padding: 10px 18px;
-  font-weight: 800;
-  font-size: 0.9rem;
-  background: linear-gradient(135deg, #38bdf8, #2563eb);
-  color: #fff;
-  cursor: pointer;
-}
-.plane-launch-btn:hover { filter: brightness(1.08); }
-
-.plane-guest-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  margin: 3px 0 0;
   font-size: 0.86rem;
-  color: #a9b6c9;
-}
-.plane-guest-row select {
-  margin-left: 8px;
-  background: #0d131d;
-  color: #eef3fa;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 8px;
-  padding: 6px 10px;
+  color: #94a3b8;
 }
 
+.plane-map-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  font-size: 0.8rem;
+}
+
+.plane-map-pill small {
+  color: #94a3b8;
+  font-size: 0.72rem;
+}
+
+.plane-map-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+/* Map selector bar */
+.plane-map-bar {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0 4px;
+  scrollbar-width: thin;
+  max-width: 100%;
+}
+
+.plane-map-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.plane-map-chip:hover:not(:disabled) {
+  background: rgba(30, 41, 59, 0.92);
+  color: #fff;
+}
+
+.plane-map-chip.is-active {
+  background: rgba(255, 70, 85, 0.2);
+  border-color: #ff4655;
+  color: #fff;
+}
+
+.plane-map-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Interactive Flight Stage */
 .plane-stage {
   position: relative;
+  width: 100%;
+  aspect-ratio: 760 / 420;
+  min-height: 290px;
   border-radius: 14px;
   overflow: hidden;
-  border: 1px solid rgba(124, 232, 255, 0.24);
-  background: #070d16;
+  background: #070d18;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.45);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
 }
 
 .plane-canvas {
   display: block;
   width: 100%;
-  height: auto;
-  aspect-ratio: 640 / 380;
+  height: 100%;
 }
 
+/* Top HUD approach & coaching pill */
+.plane-top-hud {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.plane-approach-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: rgba(7, 13, 24, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 0.72rem;
+  backdrop-filter: blur(4px);
+}
+
+.plane-approach-map {
+  font-weight: 800;
+  color: #f8fafc;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.plane-approach-rwy {
+  color: #94a3b8;
+  font-family: ui-monospace, monospace;
+  font-size: 0.68rem;
+}
+
+.plane-cue {
+  margin-left: auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: rgba(7, 13, 24, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #e2e8f0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.plane-cue.is-warn {
+  background: rgba(185, 28, 28, 0.88);
+  border-color: rgba(252, 165, 165, 0.55);
+  color: #fff;
+}
+
+.plane-cue.is-good {
+  background: rgba(21, 128, 61, 0.88);
+  border-color: rgba(134, 239, 172, 0.55);
+  color: #fff;
+}
+
+/* Floating Landle-style Stick Drag Zone */
+.plane-stick-zone {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  right: 76px;
+  z-index: 6;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.plane-ghost-stick {
+  position: absolute;
+  left: 26%;
+  bottom: 36%;
+  transform: translate(-50%, 50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  opacity: 0.85;
+  animation: planePulseGhost 2.2s ease-in-out infinite;
+}
+
+@keyframes planePulseGhost {
+  0%, 100% { opacity: 0.65; transform: translate(-50%, 50%) scale(0.98); }
+  50% { opacity: 0.95; transform: translate(-50%, 50%) scale(1.02); }
+}
+
+.plane-ghost-ring,
+.plane-stick-ring {
+  position: relative;
+  width: 116px;
+  height: 116px;
+  border-radius: 50%;
+  background: rgba(20, 28, 42, 0.52);
+  border: 2px solid rgba(255, 255, 255, 0.78);
+  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.55), 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.plane-stick-ring {
+  position: absolute;
+  margin: -58px 0 0 -58px;
+  pointer-events: none;
+}
+
+.plane-ghost-knob,
+.plane-stick-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 48px;
+  height: 48px;
+  margin: -24px 0 0 -24px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ffffff, rgba(226, 232, 240, 0.82));
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+.plane-arrow {
+  position: absolute;
+  width: 0;
+  height: 0;
+  border: 6px solid transparent;
+}
+.plane-arrow.u { top: 5px; left: 50%; margin-left: -6px; border-top: 0; border-bottom: 8px solid rgba(255,255,255,0.75); }
+.plane-arrow.d { bottom: 5px; left: 50%; margin-left: -6px; border-bottom: 0; border-top: 8px solid rgba(255,255,255,0.75); }
+.plane-arrow.l { left: 5px; top: 50%; margin-top: -6px; border-left: 0; border-right: 8px solid rgba(255,255,255,0.75); }
+.plane-arrow.r { right: 5px; top: 50%; margin-top: -6px; border-right: 0; border-left: 8px solid rgba(255,255,255,0.75); }
+
+.plane-ghost-label {
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 1px 4px rgba(0,0,0,0.85);
+}
+
+.plane-ghost-label small {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+/* Right-side Vertical POWER / IDLE / BRAKE Lever (Landle-style) */
+.plane-lever {
+  position: absolute;
+  top: 48px;
+  right: 10px;
+  bottom: 24px;
+  width: 60px;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 4px;
+  border-radius: 14px;
+  background: rgba(10, 16, 28, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(4px);
+  touch-action: none;
+  cursor: ns-resize;
+}
+
+.plane-lever.is-on {
+  border-color: #38f0d4;
+  background: rgba(10, 16, 28, 0.8);
+}
+
+.plane-lever.is-brk {
+  border-color: #f87171;
+}
+
+.plane-lever-track {
+  position: relative;
+  flex: 1 1 auto;
+  width: 14px;
+  margin: 10px 0;
+  border-radius: 999px;
+  background: linear-gradient(to top, rgba(239, 68, 68, 0.35) 0%, rgba(239, 68, 68, 0.35) 16%, rgba(56, 189, 248, 0.28) 16%, rgba(56, 240, 212, 0.55) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+}
+
+.plane-lever-brk-zone {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 16%;
+  border-radius: 0 0 999px 999px;
+  background: rgba(239, 68, 68, 0.48);
+}
+
+.plane-lever-idle-mark {
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  bottom: 16%;
+  height: 2px;
+  background: #fde047;
+}
+
+.plane-lever-knob {
+  position: absolute;
+  left: 50%;
+  width: 40px;
+  height: 20px;
+  margin: 0 0 -10px -20px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #f8fafc, #cbd5e1);
+  border: 2px solid #0f172a;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
+}
+
+.plane-lever.is-brk .plane-lever-knob {
+  background: linear-gradient(180deg, #fca5a5, #ef4444);
+}
+
+.plane-lever-lab {
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #f8fafc;
+  font-family: ui-monospace, monospace;
+  text-align: center;
+}
+
+/* Overlays */
 .plane-overlay {
   position: absolute;
   inset: 0;
+  z-index: 10;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(6, 10, 18, 0.62);
-  padding: 16px;
+  padding: 14px;
+  background: rgba(5, 10, 20, 0.56);
+  backdrop-filter: blur(4px);
 }
 
 .plane-overlay-card {
-  max-width: 360px;
-  text-align: center;
-  background: rgba(13, 20, 31, 0.95);
-  border: 1px solid rgba(124, 232, 255, 0.35);
-  border-radius: 14px;
-  padding: 18px 20px;
-}
-.plane-overlay-card h3 { margin: 0 0 6px; font-size: 1.15rem; }
-.plane-overlay-card p { margin: 0 0 14px; font-size: 0.86rem; color: #a9b6c9; }
-
-.plane-controls {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  padding: 14px;
-  border-radius: 14px;
-  background: rgba(15, 21, 31, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.plane-ctrl-group {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.plane-ctrl-label {
-  font-size: 0.8rem;
-  color: #a9b6c9;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.plane-ctrl-label b { color: #f1f5fb; }
-.plane-ctrl-label small { color: #6f7f94; }
-
-.plane-ctrl-group input[type='range'] {
   width: 100%;
-  accent-color: #38bdf8;
-}
-
-.plane-btn-row {
-  display: flex;
-  gap: 6px;
-}
-
-.plane-btn-row button {
-  flex: 1;
-  min-width: 0;
-  padding: 9px 8px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: #141d2b;
-  color: #e8f0fa;
-  font-weight: 700;
-  font-size: 0.82rem;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-.plane-btn-row button:hover:not(:disabled) { background: #1d2a3d; }
-.plane-btn-row button.is-on { background: #2563eb; border-color: #60a5fa; color: #fff; }
-.plane-btn-row button:disabled { opacity: 0.45; cursor: not-allowed; }
-
-.plane-systems {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-.plane-sys-box { display: flex; flex-direction: column; gap: 7px; }
-
-.plane-gear-btn {
-  padding: 9px 10px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  font-weight: 800;
-  font-size: 0.82rem;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-.plane-gear-btn.is-up { background: rgba(245, 197, 66, 0.18); border-color: #f5c542; color: #ffe17d; }
-.plane-gear-btn.is-down { background: rgba(44, 196, 115, 0.2); border-color: #40d98a; color: #8af2b8; }
-.plane-gear-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-
-.plane-debrief {
-  padding: 16px;
+  max-width: 410px;
+  padding: 18px 20px;
   border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(15, 21, 31, 0.94);
+  background: rgba(13, 20, 34, 0.94);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  text-align: center;
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.55);
 }
-.plane-debrief.is-landed { border-color: rgba(64, 217, 138, 0.45); }
-.plane-debrief.is-crash { border-color: rgba(255, 77, 94, 0.45); }
 
-.plane-debrief-top {
+.plane-overlay-kicker {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #38f0d4;
+  margin-bottom: 4px;
+}
+
+.plane-overlay-card h3 {
+  margin: 0 0 6px;
+  font-size: 1.2rem;
+  font-weight: 800;
+}
+
+.plane-overlay-flavor {
+  margin: 0 0 12px;
+  font-size: 0.83rem;
+  color: #cbd5e1;
+  line-height: 1.4;
+}
+
+.plane-overlay-hints {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 14px;
+  font-size: 0.72rem;
+  color: #94a3b8;
+}
+
+.plane-overlay-hints span {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(30, 41, 59, 0.75);
+}
+
+.plane-start-btn {
+  padding: 10px 20px;
+  border-radius: 10px;
+  border: none;
+  background: linear-gradient(135deg, #ff4655, #e11d48);
+  color: #fff;
+  font-size: 0.92rem;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(255, 70, 85, 0.35);
+}
+
+.plane-start-btn:hover {
+  filter: brightness(1.08);
+}
+
+.plane-secondary-btn {
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.85);
+  color: #e2e8f0;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.plane-result-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 4px;
 }
-.plane-grade { font-size: 1.3rem; font-weight: 900; letter-spacing: 0.08em; color: #40d98a; }
-.plane-debrief.is-crash .plane-grade { color: #ff5c6c; }
-.plane-score { font-size: 1.15rem; font-weight: 800; color: #f3f7fc; }
-.plane-debrief-reason { margin: 6px 0 12px; font-size: 0.88rem; color: #a9b6c9; }
 
-.plane-debrief-stats {
+.plane-grade-badge {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  background: #334155;
+  color: #fff;
+}
+
+.grade-butter .plane-grade-badge, .plane-lb-grade.grade-butter { background: #16a34a; color: #fff; }
+.grade-smooth .plane-grade-badge, .plane-lb-grade.grade-smooth { background: #0284c7; color: #fff; }
+.grade-firm .plane-grade-badge, .plane-lb-grade.grade-firm { background: #ca8a04; color: #fff; }
+.grade-rough .plane-grade-badge, .plane-lb-grade.grade-rough { background: #ea580c; color: #fff; }
+.grade-crash .plane-grade-badge, .plane-lb-grade.grade-crash { background: #dc2626; color: #fff; }
+
+.plane-result-map {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #94a3b8;
+}
+
+.plane-score-big {
+  font-size: 2rem;
+  font-weight: 900;
+  line-height: 1.1;
+  margin: 4px 0;
+}
+
+.plane-score-big span {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.plane-reason {
+  margin: 0 0 10px;
+  font-size: 0.82rem;
+  color: #cbd5e1;
+}
+
+.plane-breakdown {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+  text-align: left;
+}
+
+.plane-breakdown > div {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(30, 41, 59, 0.75);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.74rem;
+}
+
+.plane-breakdown span {
+  color: #94a3b8;
+}
+
+.plane-post-msg {
+  margin: 0 0 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #38f0d4;
+}
+
+.plane-result-actions {
+  display: flex;
+  justify-content: center;
   gap: 8px;
 }
-.plane-debrief-stats > div {
-  background: rgba(255, 255, 255, 0.04);
-  border-radius: 10px;
-  padding: 8px 10px;
+
+/* Compact Systems Strip */
+.plane-sys-strip {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.2);
 }
-.plane-debrief-stats span { font-size: 0.72rem; color: #8c9bb0; }
-.plane-debrief-stats b { font-size: 0.95rem; color: #f3f7fc; }
-.plane-debrief-stats small { font-size: 0.72rem; color: #7ce8ff; }
 
-.plane-post-msg { margin-top: 10px; font-size: 0.86rem; font-weight: 700; color: #8af2b8; }
+.plane-flaps-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
 
-.plane-board {
-  padding: 16px;
+.plane-sys-lbl {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #94a3b8;
+  margin-right: 2px;
+}
+
+.plane-flap-btn,
+.plane-toggle-btn {
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(30, 41, 59, 0.85);
+  color: #e2e8f0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.plane-flap-btn.is-on,
+.plane-toggle-btn.is-on {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: #38bdf8;
+  color: #fff;
+}
+
+.plane-flap-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.plane-guest-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: #94a3b8;
+}
+
+.plane-guest-bar select {
+  background: rgba(15, 23, 42, 0.9);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 0.8rem;
+}
+
+/* Leaderboard */
+.plane-lb {
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.plane-lb h3 {
+  margin: 0 0 10px;
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.plane-lb-empty {
+  margin: 0;
+  font-size: 0.85rem;
+  color: #94a3b8;
+}
+
+.plane-lb-wrap {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.plane-lb-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.plane-lb-table th,
+.plane-lb-table td {
+  padding: 7px 8px;
+  text-align: left;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  white-space: nowrap;
+}
+
+.plane-lb-table th {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #94a3b8;
+}
+
+.plane-lb-score {
+  font-weight: 800;
+  font-family: ui-monospace, monospace;
+}
+
+.plane-lb-grade {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+
+@media (max-width: 600px) {
+  .plane-stage {
+    aspect-ratio: 4 / 3;
+    min-height: 300px;
+  }
+  .plane-lever {
+    top: 44px;
+    right: 6px;
+    bottom: 18px;
+    width: 52px;
+  }
+  .plane-stick-zone {
+    right: 64px;
+  }
+  .plane-ghost-ring,
+  .plane-stick-ring {
+    width: 100px;
+    height: 100px;
+  }
+  .plane-stick-ring {
+    margin: -50px 0 0 -50px;
+  }
+  .plane-ghost-knob,
+  .plane-stick-knob {
+    width: 42px;
+    height: 42px;
+    margin: -21px 0 0 -21px;
+  }
+  .plane-approach-rwy {
+    display: none;
+  }
+  .plane-cue {
+    font-size: 0.68rem;
+    padding: 3px 8px;
+  }
+  .plane-overlay-card {
+    padding: 14px;
+  }
+  .plane-score-big {
+    font-size: 1.6rem;
+  }
+}
+
+/* Allow flight buttons to respond independently during multitouch. */
+.plane-sys-strip button {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Unified cockpit: instruments sit in normal flow above the approach view. */
+.plane-cockpit {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid rgba(56, 240, 212, 0.3);
   border-radius: 14px;
-  background: rgba(15, 21, 31, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  background: #070d18;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.45);
 }
-.plane-board h3 { margin: 0 0 10px; font-size: 1.05rem; }
-.plane-empty { margin: 0; font-size: 0.86rem; color: #8c9bb0; }
-.plane-table-wrap { overflow-x: auto; }
-.plane-table-wrap table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-.plane-table-wrap th, .plane-table-wrap td { padding: 8px 10px; text-align: left; border-bottom: 1px solid rgba(255, 255, 255, 0.07); white-space: nowrap; }
-.plane-table-wrap th { color: #8c9bb0; font-weight: 700; font-size: 0.76rem; text-transform: uppercase; }
 
-@media (max-width: 680px) {
-  .plane-controls { grid-template-columns: 1fr; }
-  .plane-debrief-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.plane-cockpit .plane-stage {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.plane-instruments {
+  position: relative;
+  background: linear-gradient(180deg, #0d1828, #070d18);
+  border-bottom: 1px solid rgba(56, 240, 212, 0.3);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.plane-instruments .plane-top-hud {
+  position: static;
+  flex-wrap: nowrap;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 10px;
+  box-sizing: border-box;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.plane-instruments .plane-approach-tag {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  backdrop-filter: none;
+  font-size: 12px;
+}
+
+.plane-instruments .plane-cue {
+  min-width: 0;
+  padding: 2px 9px;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  text-align: right;
+  border-radius: 8px;
+}
+
+.plane-instrument-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  background: rgba(148, 163, 184, 0.18);
+}
+
+.plane-instrument {
+  --instrument-color: #f8fafc;
+  min-width: 0;
+  padding: 8px 12px 9px;
+  background: #0a1322;
+  box-shadow: inset 0 -2px 0 var(--instrument-accent, transparent);
+  text-align: left;
+}
+
+.plane-instrument dt {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+.plane-instrument dd {
+  margin: 3px 0 0;
+}
+
+.plane-instrument-reading {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+  color: var(--instrument-color);
+}
+
+.plane-instrument-reading strong {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 30px;
+  line-height: 1.1;
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+}
+
+.plane-instrument-reading small {
+  font-family: system-ui, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.plane-instrument-detail {
+  display: block;
+  margin-top: 2px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 700;
+  color: var(--instrument-detail, #cbd5e1);
+  white-space: nowrap;
+}
+
+.plane-instrument.tone-good {
+  --instrument-color: #4ade80;
+  --instrument-detail: #4ade80;
+  --instrument-accent: rgba(74, 222, 128, 0.65);
+}
+.plane-instrument.tone-caution {
+  --instrument-color: #fcd34d;
+  --instrument-detail: #fcd34d;
+  --instrument-accent: rgba(252, 211, 77, 0.7);
+}
+.plane-instrument.tone-danger {
+  --instrument-color: #ff8585;
+  --instrument-detail: #ff8585;
+  --instrument-accent: rgba(255, 133, 133, 0.8);
+}
+
+.plane-cockpit .plane-lever {
+  top: 12px;
+  bottom: 12px;
+}
+
+@media (max-width: 850px) {
+  .plane-instrument-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .plane-instruments .plane-top-hud {
+    padding: 4px 8px;
+    gap: 6px;
+  }
+  .plane-instruments .plane-cue {
+    font-size: 12px;
+    line-height: 16px;
+    padding: 2px 7px;
+  }
+  .plane-instrument {
+    padding: 5px 8px 5px;
+  }
+  .plane-instrument dt {
+    font-size: 10px;
+    letter-spacing: 0.01em;
+    line-height: 13px;
+  }
+  .plane-instrument dd {
+    margin-top: 1px;
+  }
+  .plane-instrument-reading {
+    gap: 3px;
+  }
+  .plane-instrument-reading strong {
+    font-size: 26px;
+    line-height: 1.08;
+  }
+  .plane-instrument-reading small {
+    font-size: 12px;
+  }
+  .plane-instrument-detail {
+    margin-top: 0;
+    font-size: 10px;
+    line-height: 13px;
+  }
+  .plane-cockpit .plane-stage {
+    min-height: 320px;
+  }
+}
+
+@media (max-width: 350px) {
+  .plane-instrument {
+    padding-left: 5px;
+    padding-right: 4px;
+  }
+  .plane-instrument-reading strong {
+    font-size: 22px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 520px) {
+  .plane-instruments .plane-top-hud {
+    min-height: 24px;
+    padding: 2px 8px;
+  }
+  .plane-instruments .plane-cue {
+    font-size: 12px;
+    line-height: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .plane-instrument-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .plane-instrument {
+    padding: 3px 8px;
+  }
+  .plane-instrument dt,
+  .plane-instrument-detail {
+    font-size: 10px;
+    line-height: 12px;
+  }
+  .plane-instrument-reading strong {
+    font-size: 23px;
+    line-height: 1.05;
+  }
+  .plane-cockpit .plane-stage {
+    aspect-ratio: auto;
+    height: max(240px, calc(100svh - 90px));
+    min-height: 220px;
+  }
+}
+
+/* Give short landscape phones more room while the plane game is open. */
+@media (orientation: landscape) and (max-height: 520px) {
+  body:has(.plane-cockpit) .topbar {
+    position: relative;
+  }
+  .plane-cockpit .plane-stage {
+    height: max(190px, calc(100svh - 160px));
+    min-height: 190px;
+  }
+  .plane-shell .plane-sys-strip {
+    padding: 4px 8px;
+    gap: 6px;
+  }
+  .plane-shell .plane-sys-strip button {
+    padding: 5px 9px;
+  }
+}
+
+/* Stop browser scrolling and iOS rubber-banding during an active flight. */
+.plane-shell.is-flying {
+  overscroll-behavior: none;
+  overscroll-behavior-x: none;
+  overscroll-behavior-y: none;
+}
+.plane-shell.is-flying,
+.plane-shell.is-flying .plane-cockpit,
+.plane-shell.is-flying .plane-cockpit *,
+.plane-shell.is-flying .plane-stage,
+.plane-shell.is-flying .plane-stick-zone,
+.plane-shell.is-flying .plane-stick-zone *,
+.plane-shell.is-flying .plane-lever,
+.plane-shell.is-flying .plane-lever * {
+  overscroll-behavior: none;
+}
+.plane-shell.is-flying .plane-cockpit,
+.plane-shell.is-flying .plane-cockpit *,
+.plane-shell.is-flying .plane-stage,
+.plane-shell.is-flying .plane-stick-zone,
+.plane-shell.is-flying .plane-stick-zone *,
+.plane-shell.is-flying .plane-lever,
+.plane-shell.is-flying .plane-lever *,
+.plane-shell.is-flying .plane-sys-strip button {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Fixed instrument dimensions: changing hints and readings must never move the flight view. */
+.plane-cockpit .plane-instruments {
+  --plane-hud-head: 40px;
+  --plane-hud-cell: 86px;
+  display: block;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  height: calc(var(--plane-hud-head) + var(--plane-hud-cell) + 1px);
+  min-height: calc(var(--plane-hud-head) + var(--plane-hud-cell) + 1px);
+  max-height: calc(var(--plane-hud-head) + var(--plane-hud-cell) + 1px);
+  overflow: hidden;
+  overflow-anchor: none;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+.plane-cockpit .plane-instruments .plane-top-hud {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  width: 100%;
+  height: var(--plane-hud-head);
+  min-height: var(--plane-hud-head);
+  max-height: var(--plane-hud-head);
+  overflow: hidden;
+}
+.plane-cockpit .plane-instruments .plane-approach-tag {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.plane-cockpit .plane-instruments .plane-approach-map,
+.plane-cockpit .plane-instruments .plane-approach-rwy {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.plane-cockpit .plane-instruments .plane-cue {
+  display: block;
+  flex: 0 1 auto;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 70%;
+  height: 28px;
+  min-height: 28px;
+  max-height: 28px;
+  padding: 3px 9px;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 999px;
+}
+.plane-cue-full { display: inline; }
+.plane-cue-short { display: none; }
+.plane-cockpit .plane-instrument-grid {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--plane-hud-cell);
+  grid-template-rows: var(--plane-hud-cell);
+  grid-auto-rows: var(--plane-hud-cell);
+}
+.plane-cockpit .plane-instrument {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--plane-hud-cell);
+  min-height: var(--plane-hud-cell);
+  max-height: var(--plane-hud-cell);
+  min-width: 0;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.plane-cockpit .plane-instrument dt,
+.plane-cockpit .plane-instrument dd,
+.plane-cockpit .plane-instrument-reading,
+.plane-cockpit .plane-instrument-detail {
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.plane-cockpit .plane-instrument-reading strong {
+  flex-shrink: 0;
+}
+.plane-cockpit .plane-instrument-reading small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 850px) {
+  .plane-cockpit .plane-instruments {
+    height: calc(var(--plane-hud-head) + 2 * var(--plane-hud-cell) + 2px);
+    min-height: calc(var(--plane-hud-head) + 2 * var(--plane-hud-cell) + 2px);
+    max-height: calc(var(--plane-hud-head) + 2 * var(--plane-hud-cell) + 2px);
+  }
+  .plane-cockpit .plane-instrument-grid {
+    height: calc(2 * var(--plane-hud-cell) + 1px);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: repeat(2, var(--plane-hud-cell));
+  }
+  .plane-cue-full { display: none; }
+  .plane-cue-short { display: inline; }
+}
+@media (max-width: 600px) {
+  .plane-cockpit .plane-instruments {
+    --plane-hud-head: 36px;
+    --plane-hud-cell: 68px;
+  }
+  .plane-cockpit .plane-instruments .plane-cue {
+    height: 26px;
+    min-height: 26px;
+    max-height: 26px;
+    max-width: 75%;
+    padding: 2px 7px;
+    font-size: 13px;
+    line-height: 20px;
+  }
+}
+@media (max-width: 350px) {
+  .plane-cockpit .plane-instruments .plane-cue {
+    font-size: 12px;
+    padding-left: 5px;
+    padding-right: 5px;
+  }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .plane-cockpit .plane-instruments {
+    --plane-hud-head: 28px;
+    --plane-hud-cell: 64px;
+    height: calc(var(--plane-hud-head) + var(--plane-hud-cell) + 1px);
+    min-height: calc(var(--plane-hud-head) + var(--plane-hud-cell) + 1px);
+    max-height: calc(var(--plane-hud-head) + var(--plane-hud-cell) + 1px);
+  }
+  .plane-cockpit .plane-instruments .plane-cue {
+    height: 22px;
+    min-height: 22px;
+    max-height: 22px;
+    padding: 1px 7px;
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .plane-cockpit .plane-instrument-grid {
+    height: var(--plane-hud-cell);
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-rows: var(--plane-hud-cell);
+  }
+  .plane-cue-full { display: none; }
+  .plane-cue-short { display: inline; }
 }

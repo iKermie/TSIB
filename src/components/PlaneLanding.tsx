@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   DT,
-  IDEAL_TD_END,
-  IDEAL_TD_START,
   MAX_TICKS,
-  RUNWAY_END,
-  RUNWAY_HALF_WIDTH,
+  RUNWAY_START,
+  VALORANT_MAPS,
+  getMapById,
   gradeTouchdown,
   initialState,
+  quantizeAnalogControl,
   scenarioFromSeed,
   stepPlane,
   type PlaneControl,
@@ -15,7 +15,9 @@ import {
   type PlaneGrade,
   type PlaneScenario,
   type PlaneState,
+  type ValorantMapId,
 } from '../lib/planeSim'
+import { drawCockpitScene } from '../lib/valorantMapRenderer'
 import { BANK_ROSTER } from '../stackmarketBank'
 import { ArcadeCashBar, setArcadeSession, useArcadeBank } from './ArcadeCash'
 import './PlaneLanding.css'
@@ -27,320 +29,376 @@ interface PlaneEntry {
   grade?: string
   sinkRate?: number
   centerline?: number
+  mapId?: string | null
+  mapName?: string | null
   landings?: number
   updatedAt: string
 }
 
 type Phase = 'idle' | 'flying' | 'done'
+type MapChoice = 'random' | ValorantMapId
 
-function drawCockpit(ctx: CanvasRenderingContext2D, W: number, H: number, st: PlaneState, sc: PlaneScenario) {
-  const mainH = Math.round(H * 0.78)
-  const profH = H - mainH
-  ctx.clearRect(0, 0, W, H)
+const STICK_RADIUS = 56
+const DEADZONE = 0.12
+const IDLE_FRAC = 0.16
 
-  // ---- 1. Main Perspective Approach View ----
-  ctx.save()
-  ctx.beginPath()
-  ctx.rect(0, 0, W, mainH)
-  ctx.clip()
+function applyDeadzone(v: number): number {
+  const a = Math.abs(v)
+  if (a < DEADZONE) return 0
+  return (Math.sign(v) * (a - DEADZONE)) / (1 - DEADZONE)
+}
 
-  const cx = W / 2
-  const horizonY = mainH * 0.48 + st.pitch * 5.2
+function leverToFrac(lever: number): number {
+  if (lever <= 0) return IDLE_FRAC * ((lever + 2) / 2)
+  return IDLE_FRAC + (1 - IDLE_FRAC) * (lever / 100)
+}
 
-  // Sky & ground rotated by aircraft bank
-  ctx.save()
-  ctx.translate(cx, horizonY)
-  ctx.rotate((-st.bank * Math.PI) / 180)
-  const skyGrad = ctx.createLinearGradient(0, -mainH, 0, 0)
-  skyGrad.addColorStop(0, '#071326')
-  skyGrad.addColorStop(0.65, '#12294a')
-  skyGrad.addColorStop(1, '#264468')
-  ctx.fillStyle = skyGrad
-  ctx.fillRect(-W, -mainH * 1.5, W * 2, mainH * 1.5)
+function fracToLever(frac: number): number {
+  const f = Math.max(0, Math.min(1, frac))
+  if (f <= IDLE_FRAC) return -2 + (f / IDLE_FRAC) * 2
+  return ((f - IDLE_FRAC) / (1 - IDLE_FRAC)) * 100
+}
 
-  const gndGrad = ctx.createLinearGradient(0, 0, 0, mainH)
-  gndGrad.addColorStop(0, '#14201a')
-  gndGrad.addColorStop(0.35, '#0e1713')
-  gndGrad.addColorStop(1, '#080d0b')
-  ctx.fillStyle = gndGrad
-  ctx.fillRect(-W, 0, W * 2, mainH * 1.5)
+const INVERT_Y_KEY = 'tsib.plane.invertY'
 
-  // Horizon line
-  ctx.strokeStyle = 'rgba(130, 210, 255, 0.35)'
-  ctx.lineWidth = 1.5
-  ctx.beginPath()
-  ctx.moveTo(-W, 0)
-  ctx.lineTo(W, 0)
-  ctx.stroke()
-
-  // Perspective projection for runway points (world x, lateral z, alt 0)
-  const focal = W * 0.72
-  const proj = (wx: number, wz: number) => {
-    const dz = wx - st.x
-    if (dz < 18) return null
-    const sx = ((wz - st.lateral) / dz) * focal
-    const sy = ((st.alt + 2.2) / dz) * focal
-    return { x: sx, y: sy, dz }
+function loadInvertY(): boolean {
+  try {
+    return window.localStorage.getItem(INVERT_Y_KEY) !== 'false'
+  } catch {
+    return true
   }
+}
 
-  // Draw runway asphalt polygon from max(x + 20, 0) to RUNWAY_END
-  const rStart = Math.max(0, st.x + 22)
-  const rEnd = RUNWAY_END
-  if (rEnd > rStart) {
-    const pFL = proj(rStart, -RUNWAY_HALF_WIDTH)
-    const pFR = proj(rStart, RUNWAY_HALF_WIDTH)
-    const pBL = proj(rEnd, -RUNWAY_HALF_WIDTH)
-    const pBR = proj(rEnd, RUNWAY_HALF_WIDTH)
-    if (pFL && pFR && pBL && pBR) {
-      ctx.fillStyle = '#20262e'
-      ctx.beginPath()
-      ctx.moveTo(pFL.x, pFL.y)
-      ctx.lineTo(pFR.x, pFR.y)
-      ctx.lineTo(pBR.x, pBR.y)
-      ctx.lineTo(pBL.x, pBL.y)
-      ctx.closePath()
-      ctx.fill()
-
-      // Runway edge lines
-      ctx.strokeStyle = 'rgba(235, 245, 255, 0.75)'
-      ctx.lineWidth = 1.6
-      ctx.beginPath()
-      ctx.moveTo(pFL.x, pFL.y); ctx.lineTo(pBL.x, pBL.y)
-      ctx.moveTo(pFR.x, pFR.y); ctx.lineTo(pBR.x, pBR.y)
-      ctx.stroke()
-
-      // Ideal touchdown zone highlight (140..320m)
-      const zStart = Math.max(IDEAL_TD_START, st.x + 24)
-      if (IDEAL_TD_END > zStart) {
-        const zFL = proj(zStart, -RUNWAY_HALF_WIDTH * 0.78)
-        const zFR = proj(zStart, RUNWAY_HALF_WIDTH * 0.78)
-        const zBL = proj(IDEAL_TD_END, -RUNWAY_HALF_WIDTH * 0.78)
-        const zBR = proj(IDEAL_TD_END, RUNWAY_HALF_WIDTH * 0.78)
-        if (zFL && zFR && zBL && zBR) {
-          ctx.fillStyle = 'rgba(64, 217, 138, 0.22)'
-          ctx.beginPath()
-          ctx.moveTo(zFL.x, zFL.y); ctx.lineTo(zFR.x, zFR.y); ctx.lineTo(zBR.x, zBR.y); ctx.lineTo(zBL.x, zBL.y)
-          ctx.closePath()
-          ctx.fill()
-        }
-      }
-
-      // Centerline dashes
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'
-      ctx.lineWidth = 2
-      for (let d = Math.max(40, Math.ceil((st.x + 30) / 60) * 60); d < rEnd - 40; d += 60) {
-        const a = proj(d, 0)
-        const b = proj(d + 28, 0)
-        if (a && b) {
-          ctx.beginPath()
-          ctx.moveTo(a.x, a.y)
-          ctx.lineTo(b.x, b.y)
-          ctx.stroke()
-        }
-      }
-
-      // Approach lights before threshold
-      for (let d = -300; d < 0; d += 50) {
-        const p = proj(d, 0)
-        if (p) {
-          ctx.fillStyle = d === -50 ? '#ff5566' : '#f5d061'
-          ctx.beginPath()
-          ctx.arc(p.x, p.y, Math.max(1.5, Math.min(4.5, 420 / p.dz)), 0, Math.PI * 2)
-          ctx.fill()
-        }
-      }
-
-      // PAPI lights (left of touchdown zone at x = 180)
-      const distToPapi = 180 - st.x
-      if (distToPapi > 30) {
-        const glideAngleDeg = (Math.atan2(st.alt, distToPapi) * 180) / Math.PI
-        // 4 lights: >3.5 all white, 3.2..3.5 3W1R, 2.8..3.2 2W2R, 2.5..2.8 1W3R, <2.5 all red
-        const thresholds = [2.5, 2.85, 3.15, 3.5]
-        for (let i = 0; i < 4; i++) {
-          const lp = proj(180, -RUNWAY_HALF_WIDTH - 10 - i * 4.5)
-          if (lp) {
-            ctx.fillStyle = glideAngleDeg >= thresholds[i] ? '#ffffff' : '#ff3b4f'
-            ctx.beginPath()
-            ctx.arc(lp.x, lp.y, Math.max(2.2, Math.min(5, 500 / lp.dz)), 0, Math.PI * 2)
-            ctx.fill()
-          }
-        }
-      }
+function coachingCue(st: PlaneState, sc: PlaneScenario, isTouch: boolean, invertY: boolean): { tone: 'warn' | 'good' | 'info'; text: string; short: string } {
+  const noseUpDrag = invertY ? 'down' : 'up'
+  const noseDownDrag = invertY ? 'up' : 'down'
+  const noseUpKey = invertY ? 'S' : 'W'
+  const noseDownKey = invertY ? 'W' : 'S'
+  const up = invertY ? '↓' : '↑'
+  const down = invertY ? '↑' : '↓'
+  if (st.stalled) return {
+    tone: 'warn',
+    text: isTouch ? 'STALL · POWER up & drag ' + noseDownDrag : 'STALL · Hold E power & tap ' + noseDownKey,
+    short: isTouch ? 'STALL · POWER ↑ · drag ' + down : 'STALL · E + ' + noseDownKey,
+  }
+  if (st.alt < 22 && st.x > -100) {
+    if (Math.abs(st.bank) > 6) return { tone: 'warn', text: 'WINGS LEVEL! Center stick', short: 'WINGS LEVEL · center' }
+    if (st.throttle > 0.15) return {
+      tone: 'info',
+      text: isTouch ? 'FLARE · Drag ' + noseUpDrag + ' & POWER to IDLE' : 'FLARE · Hold ' + noseUpKey + ' & Q to IDLE',
+      short: isTouch ? 'FLARE · drag ' + up + ' · idle' : 'FLARE · ' + noseUpKey + ' · Q to idle',
+    }
+    return {
+      tone: 'good',
+      text: isTouch ? 'FLARE! Drag ' + noseUpDrag + ' gently for butter' : 'FLARE! Hold ' + noseUpKey + ' gently for butter',
+      short: isTouch ? 'FLARE! Gently drag ' + up : 'FLARE! Gently hold ' + noseUpKey,
     }
   }
-  ctx.restore()
-
-  // Center aircraft boresight / flight path marker
-  ctx.strokeStyle = '#53f29d'
-  ctx.lineWidth = 2
-  ctx.beginPath()
-  ctx.moveTo(cx - 22, mainH * 0.48); ctx.lineTo(cx - 8, mainH * 0.48); ctx.lineTo(cx - 8, mainH * 0.48 + 5)
-  ctx.moveTo(cx + 22, mainH * 0.48); ctx.lineTo(cx + 8, mainH * 0.48); ctx.lineTo(cx + 8, mainH * 0.48 + 5)
-  ctx.stroke()
-  ctx.fillStyle = '#53f29d'
-  ctx.beginPath()
-  ctx.arc(cx, mainH * 0.48, 2.5, 0, Math.PI * 2)
-  ctx.fill()
-
-  // HUD top telemetry pills
-  const kts = Math.round(st.speed * 1.944)
-  const windDir = sc.crosswind >= 0 ? '→' : '←'
-  const windKts = Math.round(Math.abs(sc.crosswind) * 1.944)
-
-  ctx.fillStyle = 'rgba(7, 12, 20, 0.72)'
-  ctx.fillRect(10, 10, 102, 54)
-  ctx.fillRect(W - 118, 10, 108, 54)
-  ctx.fillRect(cx - 92, 10, 184, 30)
-
-  ctx.font = '700 11px ui-monospace, monospace'
-  ctx.fillStyle = '#8fa4bd'
-  ctx.fillText('AIRSPEED', 18, 25)
-  ctx.fillText('ALT / VSI', W - 110, 25)
-
-  ctx.font = '800 18px ui-monospace, monospace'
-  ctx.fillStyle = st.stalled ? '#ff4d5e' : '#e8f4ff'
-  ctx.fillText(kts + ' KT', 18, 46)
-  ctx.fillStyle = st.alt < 25 ? '#f5c542' : '#e8f4ff'
-  ctx.fillText(Math.round(st.alt) + 'm', W - 110, 46)
-  ctx.font = '700 12px ui-monospace, monospace'
-  ctx.fillStyle = st.vz < -5.2 ? '#ff4d5e' : '#7ce8ff'
-  ctx.fillText((st.vz >= 0 ? '+' : '') + st.vz.toFixed(1) + 'm/s', W - 62, 46)
-
-  ctx.textAlign = 'center'
-  ctx.font = '700 12px ui-monospace, monospace'
-  ctx.fillStyle = '#cfe4ff'
-  ctx.fillText(`XWIND ${windDir} ${windKts}KT  |  DIST ${Math.round(-st.x)}m`, cx, 29)
-
-  // Bottom HUD annunciators
-  ctx.textAlign = 'left'
-  ctx.font = '800 11px ui-monospace, monospace'
-  const gearWarn = !st.gear && st.alt < 65
-  ctx.fillStyle = st.gear ? '#4ee494' : gearWarn ? '#ff4d5e' : '#f5c542'
-  ctx.fillText(st.gear ? '● GEAR DOWN' : '▲ GEAR UP!', 14, mainH - 12)
-  ctx.fillStyle = '#7ce8ff'
-  ctx.fillText('FLAPS ' + st.flaps, 114, mainH - 12)
-  ctx.fillStyle = '#dce6f5'
-  ctx.fillText('THR ' + Math.round(st.throttle * 100) + '%', 184, mainH - 12)
-
-  if (st.stalled) {
-    ctx.textAlign = 'center'
-    ctx.fillStyle = 'rgba(255, 45, 65, 0.9)'
-    ctx.fillRect(cx - 56, mainH * 0.28, 112, 26)
-    ctx.fillStyle = '#fff'
-    ctx.font = '900 14px ui-monospace, monospace'
-    ctx.fillText('STALL!', cx, mainH * 0.28 + 18)
-  } else if (gearWarn) {
-    ctx.textAlign = 'center'
-    ctx.fillStyle = 'rgba(245, 166, 35, 0.92)'
-    ctx.fillRect(cx - 76, mainH * 0.28, 152, 26)
-    ctx.fillStyle = '#111'
-    ctx.font = '900 13px ui-monospace, monospace'
-    ctx.fillText('DEPLOY GEAR!', cx, mainH * 0.28 + 17)
+  if (st.alt < 52 && st.x > -340) return { tone: 'good', text: 'Almost down — get ready to flare', short: 'Get ready to flare' }
+  if (st.speed < 48) return { tone: 'warn', text: isTouch ? 'Too slow · slide POWER up' : 'Too slow · hold E for power', short: isTouch ? 'Too slow · POWER ↑' : 'Too slow · hold E' }
+  if (st.speed > 76) return { tone: 'warn', text: isTouch ? 'Too fast · pull POWER down' : 'Too fast · hold Q or SPACE', short: isTouch ? 'Too fast · POWER ↓' : 'Too fast · Q / SPACE' }
+  if (Math.abs(st.lateral) > 10 && st.x < 120) {
+    return st.lateral > 0
+      ? { tone: 'info', text: 'Drifting right · bank left', short: '→ Drift · bank L' }
+      : { tone: 'info', text: 'Drifting left · bank right', short: '← Drift · bank R' }
   }
-  ctx.textAlign = 'left'
-  ctx.restore()
+  const map = getMapById(sc.mapId)
+  return { tone: 'info', text: map ? map.flavor : 'Align with centerline & flare gently before touchdown', short: 'Align with centerline' }
+}
 
-  // ---- 2. Side Glideslope Profile Strip ----
-  ctx.fillStyle = '#090e16'
-  ctx.fillRect(0, mainH, W, profH)
-  ctx.strokeStyle = 'rgba(255,255,255,0.12)'
-  ctx.beginPath()
-  ctx.moveTo(0, mainH + 0.5); ctx.lineTo(W, mainH + 0.5)
-  ctx.stroke()
+type InstrumentTone = 'neutral' | 'good' | 'caution' | 'danger'
 
-  const mapX = (wx: number) => ((wx + 1850) / (1850 + RUNWAY_END + 100)) * (W - 24) + 12
-  const groundY = mainH + profH - 14
-  const mapY = (alt: number) => groundY - Math.min(profH - 22, (alt / 220) * (profH - 22))
+// Read-only presentation values. These bands do not affect flight physics or scoring.
+function flightInstruments(st: PlaneState, sc: PlaneScenario): {
+  id: string; label: string; value: string; unit: string; detail: string; tone: InstrumentTone
+}[] {
+  const gust = Math.sin(st.tick * DT * sc.gustFreq + sc.gustPhase) * sc.gustAmp
+  const wind = sc.crosswind + gust
+  const windCalm = Math.abs(wind) < 0.05
+  const sink = Math.max(0, -st.vz)
+  const vsTone: InstrumentTone = sink > 4.8 ? 'danger' : sink > 4.0 ? 'caution' : 'good'
+  const speedTone: InstrumentTone =
+    st.stalled || st.speed < 30 ? 'danger' :
+    st.speed > 86 ? 'danger' :
+    st.speed < 48 || st.speed > 76 ? 'caution' : 'good'
+  const speedDetail =
+    st.stalled ? 'STALL' :
+    st.speed < 30 ? 'VERY SLOW' :
+    st.speed < 48 ? 'SLOW' :
+    st.speed > 86 ? 'TOO FAST' :
+    st.speed > 76 ? 'FAST' : 'NORMAL'
 
-  // Ground line & runway bar
-  ctx.strokeStyle = '#2d3b4e'
-  ctx.lineWidth = 2
-  ctx.beginPath()
-  ctx.moveTo(12, groundY); ctx.lineTo(W - 12, groundY)
-  ctx.stroke()
+  const idealAlt = Math.max(0, ((220 - st.x) / 1970) * 180)
+  const glideDiff = st.alt - idealAlt
+  const glideTolerance = 10 + Math.max(0, idealAlt) * 0.1
+  const glideHigh = glideDiff > glideTolerance
+  const glideLow = glideDiff < -glideTolerance
+  const glideAngle = Math.atan2(st.alt, Math.max(1, 220 - st.x)) * (180 / Math.PI)
+  const onGround = st.landed || st.crashed
 
-  ctx.fillStyle = '#6c7d94'
-  ctx.fillRect(mapX(0), groundY - 2, mapX(RUNWAY_END) - mapX(0), 5)
-  ctx.fillStyle = '#40d98a'
-  ctx.fillRect(mapX(IDEAL_TD_START), groundY - 3, mapX(IDEAL_TD_END) - mapX(IDEAL_TD_START), 6)
-
-  // Ideal 3° glideslope dashed line from x=-1800, alt=110 to x=200, alt=0
-  ctx.setLineDash([4, 4])
-  ctx.strokeStyle = 'rgba(64, 217, 138, 0.45)'
-  ctx.lineWidth = 1.3
-  ctx.beginPath()
-  ctx.moveTo(mapX(-1750), mapY(105))
-  ctx.lineTo(mapX(200), groundY)
-  ctx.stroke()
-  ctx.setLineDash([])
-
-  // Plane icon dot on profile
-  const px = mapX(st.x)
-  const py = mapY(st.alt)
-  ctx.fillStyle = st.crashed ? '#ff4d5e' : '#f5c542'
-  ctx.beginPath()
-  ctx.arc(px, py, 4.5, 0, Math.PI * 2)
-  ctx.fill()
+  return [
+    { id: 'airspeed', label: 'AIRSPEED', value: String(Math.round(st.speed * 1.944)), unit: 'kts', detail: speedDetail, tone: speedTone },
+    { id: 'altitude', label: 'ALTITUDE', value: String(Math.max(0, Math.round(st.alt))), unit: 'm', detail: onGround ? 'ON GROUND' : st.alt < 25 ? 'LOW ALTITUDE' : 'ABOVE RUNWAY', tone: !onGround && st.alt < 25 ? 'caution' : 'neutral' },
+    { id: 'vertical', label: 'VERTICAL SPEED', value: (st.vz >= 0 ? '+' : '') + st.vz.toFixed(1), unit: 'm/s', detail: vsTone === 'danger' ? 'TOO FAST' : vsTone === 'caution' ? 'HIGH SINK RATE' : st.vz > 0.05 ? 'CLIMBING' : 'SAFE', tone: vsTone },
+    { id: 'wind', label: 'CROSSWIND', value: (windCalm ? '' : wind > 0 ? '→ ' : '← ') + Math.abs(wind).toFixed(1), unit: 'm/s', detail: 'GUSTS ±' + sc.gustAmp.toFixed(1) + ' m/s', tone: 'neutral' },
+    { id: 'distance', label: st.x < RUNWAY_START ? 'TO THRESHOLD' : 'ON RUNWAY', value: String(Math.abs(Math.round(st.x - RUNWAY_START))), unit: 'm', detail: Math.abs(st.lateral) < 3 ? 'CENTERLINE' : Math.round(Math.abs(st.lateral)) + ' m ' + (st.lateral > 0 ? 'RIGHT' : 'LEFT'), tone: 'neutral' },
+    { id: 'glide', label: 'GLIDESLOPE', value: glideAngle.toFixed(1), unit: '°', detail: onGround ? 'FLIGHT ENDED' : glideHigh ? '▲ HIGH' : glideLow ? '▼ LOW' : '● ON PATH', tone: onGround ? 'neutral' : glideLow ? 'danger' : glideHigh ? 'caution' : 'good' },
+  ]
 }
 
 export function PlaneLanding() {
   const bank = useArcadeBank()
-  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const [guestName, setGuestName] = useState<string>(BANK_ROSTER[0].name)
+  const [selectedMap, setSelectedMap] = useState<MapChoice>('random')
+  const [invertY, setInvertY] = useState<boolean>(loadInvertY)
+  const [hasSteered, setHasSteered] = useState<boolean>(false)
+
   const [phase, setPhase] = useState<Phase>('idle')
-  const [scenario, setScenario] = useState<PlaneScenario>(() => scenarioFromSeed(424242))
-  const [hud, setHud] = useState<PlaneState>(() => initialState(scenarioFromSeed(424242)))
-  const [ctrl, setCtrl] = useState<PlaneControl>({ throttle: 0.48, pitch: -1.5, bank: 0, flaps: 1, gear: false })
+  const [scenario, setScenario] = useState<PlaneScenario>(() => scenarioFromSeed(20261230, 'ascent'))
+  const [hud, setHud] = useState<PlaneState>(() => initialState(scenarioFromSeed(20261230, 'ascent')))
+  const [leverUi, setLeverUi] = useState<number>(48)
+  const [flapsUi, setFlapsUi] = useState<0 | 1 | 2>(1)
   const [grade, setGrade] = useState<PlaneGrade | null>(null)
   const [entries, setEntries] = useState<PlaneEntry[]>([])
-  const [postMsg, setPostMsg] = useState<string>('')
   const [posting, setPosting] = useState(false)
-  const [guestName, setGuestName] = useState<string>(() => {
-    try { return localStorage.getItem('plane-last-player') || BANK_ROSTER[0].name } catch { return BANK_ROSTER[0].name }
+  const [postMsg, setPostMsg] = useState('')
+  const [stickVis, setStickVis] = useState<{ active: boolean; ox: number; oy: number; dx: number; dy: number }>({
+    active: false,
+    ox: 0,
+    oy: 0,
+    dx: 0,
+    dy: 0,
+  })
+  const [leverDragging, setLeverDragging] = useState(false)
+
+  const shellRef = useRef<HTMLDivElement | null>(null)
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const leverTrackRef = useRef<HTMLDivElement | null>(null)
+  const leverKnobRef = useRef<HTMLDivElement | null>(null)
+
+  const phaseRef = useRef<Phase>('idle')
+  const scenarioRef = useRef<PlaneScenario>(scenario)
+  const stateRef = useRef<PlaneState>(hud)
+  const invertRef = useRef<boolean>(invertY)
+  const runTokenRef = useRef<string>('')
+  const eventsRef = useRef<PlaneEvent[]>([])
+  const lastQuantRef = useRef<{ lever: number; pitch: number; bank: number; flaps: 0 | 1 | 2; gear: 0 | 1 } | null>(null)
+
+  // Live Landle-style analog input state
+  const pointerStickRef = useRef<{ id: number | null; ox: number; oy: number; x: number; y: number }>({
+    id: null,
+    ox: 0,
+    oy: 0,
+    x: 0,
+    y: 0,
+  })
+  const pointerLeverRef = useRef<{ id: number | null; grabOffset: number }>({ id: null, grabOffset: 0 })
+  const leverValRef = useRef<number>(48) // -2..100
+  const brakeKeyRef = useRef<boolean>(false)
+  const flapsRef = useRef<0 | 1 | 2>(1)
+  const keysRef = useRef<Set<string>>(new Set())
+  const kbSmoothRef = useRef<{ x: number; y: number; idlePause: number; lastMs: number }>({
+    x: 0,
+    y: 0,
+    idlePause: 0,
+    lastMs: 0,
   })
 
-  const stateRef = useRef<PlaneState>(hud)
-  const scenarioRef = useRef<PlaneScenario>(scenario)
-  const ctrlRef = useRef<PlaneControl>(ctrl)
-  const eventsRef = useRef<PlaneEvent[]>([])
-  const runTokenRef = useRef<string>('')
-  const phaseRef = useRef<Phase>('idle')
+  const toggleInvertY = () => {
+    const next = !invertRef.current
+    invertRef.current = next
+    setInvertY(next)
+    try {
+      window.localStorage.setItem(INVERT_Y_KEY, String(next))
+    } catch { /* Keep the choice for this session if storage is unavailable */ }
+  }
 
-  const loadBoard = useCallback(async () => {
+  const loadLeaderboard = useCallback(async () => {
     try {
       const res = await fetch('/api/plane-leaderboard', { cache: 'no-store' })
       if (!res.ok) return
       const data = await res.json()
-      if (data?.ok && Array.isArray(data.entries)) setEntries(data.entries)
+      if (data && data.ok && Array.isArray(data.entries)) setEntries(data.entries)
     } catch { /* ignore */ }
   }, [])
 
-  useEffect(() => { void loadBoard() }, [loadBoard])
+  useEffect(() => {
+    loadLeaderboard()
+  }, [loadLeaderboard])
 
-  const recordControl = useCallback((next: PlaneControl) => {
-    ctrlRef.current = next
-    setCtrl(next)
-    if (phaseRef.current === 'flying') {
-      const tick = stateRef.current.tick
-      const ev: PlaneEvent = [
-        tick,
-        Math.round(next.throttle * 100),
-        Math.round(next.pitch * 10) / 10,
-        Math.round(next.bank * 10) / 10,
-        next.flaps,
-        next.gear ? 1 : 0,
-      ]
-      const list = eventsRef.current
-      if (list.length > 0 && list[list.length - 1][0] === tick) list[list.length - 1] = ev
-      else list.push(ev)
+  // React touch listeners are passive. Block the browser's default touch scrolling
+  // natively, including on iOS, while leaving gestures outside the game alone.
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.documentElement) return
+    const touches = new Set<number>()
+    const roots = [document.documentElement, document.body]
+    let saved: { el: HTMLElement; value: string; priority: string }[] | null = null
+    let lockedX = 0
+    let lockedY = 0
+
+    const active = () => touches.size > 0 ||
+      (phaseRef.current === 'flying' && (pointerStickRef.current.id !== null || pointerLeverRef.current.id !== null))
+
+    const lock = () => {
+      if (saved) return
+      lockedX = window.scrollX
+      lockedY = window.scrollY
+      saved = roots.filter(Boolean).map(el => ({
+        el,
+        value: el.style.getPropertyValue('overscroll-behavior'),
+        priority: el.style.getPropertyPriority('overscroll-behavior'),
+      }))
+      for (const s of saved) {
+        s.el.style.setProperty('overscroll-behavior', 'none', 'important')
+      }
+    }
+    const unlock = () => {
+      if (!saved) return
+      for (const s of saved) {
+        if (s.value) s.el.style.setProperty('overscroll-behavior', s.value, s.priority)
+        else {
+          s.el.style.removeProperty('overscroll-behavior-x')
+          s.el.style.removeProperty('overscroll-behavior-y')
+        }
+      }
+      saved = null
+    }
+    const flightElement = (target: EventTarget | null): boolean => {
+      const shell = shellRef.current
+      if (!shell || !(target instanceof Element) || !shell.contains(target)) return false
+      return !!target.closest('.plane-cockpit, .plane-sys-strip button')
+    }
+    const start = (e: TouchEvent) => {
+      for (const touch of Array.from(e.changedTouches)) {
+        if (phaseRef.current === 'flying' && flightElement(touch.target)) touches.add(touch.identifier)
+      }
+      if (active()) {
+        lock()
+      }
+    }
+    const touchMove = (e: TouchEvent) => {
+      if (!active()) return
+      lock()
+      if (e.cancelable) e.preventDefault()
+    }
+    const pointerDown = (e: PointerEvent) => {
+      if (phaseRef.current === 'flying' && e.pointerType === 'touch' && flightElement(e.target)) lock()
+    }
+    const pointerMove = (e: PointerEvent) => {
+      if (!active()) return
+      if (e.cancelable) e.preventDefault()
+    }
+    const endTouch = (e: TouchEvent) => {
+      for (const touch of Array.from(e.changedTouches)) touches.delete(touch.identifier)
+      if (e.touches.length === 0) {
+        touches.clear()
+        unlock()
+      } else if (!active()) unlock()
+    }
+    const endPointer = (e: PointerEvent) => {
+      if (e.pointerType === 'touch' && touches.size > 0) return
+      const stick = pointerStickRef.current.id
+      const lever = pointerLeverRef.current.id
+      if ((stick === null || stick === e.pointerId) && (lever === null || lever === e.pointerId)) unlock()
+    }
+    const onScroll = () => {
+      if (!saved || !active()) return
+      if (window.scrollX !== lockedX || window.scrollY !== lockedY) {
+        window.scrollTo({ left: lockedX, top: lockedY, behavior: 'instant' as ScrollBehavior })
+      }
+      const shell = shellRef.current
+      if (shell) {
+        shell.scrollTop = 0
+        shell.scrollLeft = 0
+        shell.querySelectorAll<HTMLElement>('.plane-cockpit, .plane-stage').forEach(el => {
+          el.scrollTop = 0
+          el.scrollLeft = 0
+        })
+      }
+    }
+    const gesture = (e: Event) => {
+      if ((active() || (phaseRef.current === 'flying' && flightElement(e.target))) && e.cancelable) e.preventDefault()
+    }
+    const reset = () => {
+      touches.clear()
+      unlock()
+    }
+    const opts = { capture: true, passive: false }
+    window.addEventListener('touchstart', start, opts)
+    window.addEventListener('touchmove', touchMove, opts)
+    window.addEventListener('touchend', endTouch, opts)
+    window.addEventListener('touchcancel', endTouch, opts)
+    window.addEventListener('pointerdown', pointerDown, opts)
+    window.addEventListener('pointermove', pointerMove, opts)
+    window.addEventListener('pointerup', endPointer, opts)
+    window.addEventListener('pointercancel', endPointer, opts)
+    window.addEventListener('gesturestart', gesture, opts)
+    window.addEventListener('gesturechange', gesture, opts)
+    window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('blur', reset)
+    return () => {
+      reset()
+      window.removeEventListener('touchstart', start, opts)
+      window.removeEventListener('touchmove', touchMove, opts)
+      window.removeEventListener('touchend', endTouch, opts)
+      window.removeEventListener('touchcancel', endTouch, opts)
+      window.removeEventListener('pointerdown', pointerDown, opts)
+      window.removeEventListener('pointermove', pointerMove, opts)
+      window.removeEventListener('pointerup', endPointer, opts)
+      window.removeEventListener('pointercancel', endPointer, opts)
+      window.removeEventListener('gesturestart', gesture, opts)
+      window.removeEventListener('gesturechange', gesture, opts)
+      window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('blur', reset)
     }
   }, [])
 
-  const submitRun = useCallback(async (finalState: PlaneState) => {
+  // Draw preview canvas whenever idle map selection changes
+  useEffect(() => {
+    if (phase !== 'idle') return
+    const previewMapId = selectedMap === 'random' ? 'ascent' : selectedMap
+    const sc = scenarioFromSeed(20261230, previewMapId)
+    const init = initialState(sc)
+    scenarioRef.current = sc
+    stateRef.current = init
+    setScenario(sc)
+    setHud(init)
+    const c = canvasRef.current
+    if (c) {
+      const ctx = c.getContext('2d')
+      if (ctx) drawCockpitScene(ctx, c.width, c.height, init, sc)
+    }
+  }, [selectedMap, phase])
+
+  // Keep the instrument panel, approach view and flaps visible when a flight starts.
+  useEffect(() => {
+    if (phase !== 'flying' || typeof document === 'undefined') return
+    const cockpit = stageRef.current?.parentElement
+    if (!cockpit || typeof cockpit.getBoundingClientRect !== 'function' || typeof window.scrollBy !== 'function') return
+    const header = document.querySelector('.topbar')
+    const position = header && typeof window.getComputedStyle === 'function' ? window.getComputedStyle(header).position : ''
+    const top = (header && (position === 'sticky' || position === 'fixed') ? header.getBoundingClientRect().height : 0) + 6
+    const rect = cockpit.getBoundingClientRect()
+    const flaps = cockpit.parentElement?.querySelector('.plane-sys-strip')
+    const bottom = (flaps ?? cockpit).getBoundingClientRect().bottom
+    if (rect.top < top || bottom > window.innerHeight) {
+      window.scrollBy({ top: rect.top - top, behavior: 'instant' as ScrollBehavior })
+    }
+  }, [phase])
+
+  // Paint initial frame on mount
+  useEffect(() => {
+    const c = canvasRef.current
+    if (!c) return
+    const ctx = c.getContext('2d')
+    if (ctx) drawCockpitScene(ctx, c.width, c.height, stateRef.current, scenarioRef.current)
+  }, [])
+
+  const submitFlight = useCallback(async (finalState: PlaneState, g: PlaneGrade) => {
     const token = runTokenRef.current
-    const g = gradeTouchdown(finalState)
-    setGrade(g)
     if (!token) {
-      setPostMsg(finalState.landed ? 'Offline practice flight (no server token).' : finalState.reason)
+      setPostMsg(finalState.landed ? 'Score ' + g.score + ' (offline practice run).' : finalState.reason)
       return
     }
     setPosting(true)
@@ -362,10 +420,10 @@ export function PlaneLanding() {
         if (res.ok && data.ok) {
           if (Array.isArray(data.entries)) setEntries(data.entries)
           const parts: string[] = []
-          if (data.payout > 0) parts.push(`+${data.payout} SC`)
-          if (data.pbBonus > 0) parts.push(`PB +${data.pbBonus}`)
-          if (data.topBonus > 0) parts.push(`#1 +${data.topBonus}`)
-          setPostMsg(parts.length ? `Verified! ${parts.join(' · ')}` : (finalState.landed ? 'Landing verified on leaderboard.' : finalState.reason))
+          if (data.payout > 0) parts.push('+' + data.payout + ' SC')
+          if (data.pbBonus > 0) parts.push('PB +' + data.pbBonus)
+          if (data.topBonus > 0) parts.push('#1 +' + data.topBonus)
+          setPostMsg(parts.length ? 'Verified! ' + parts.join(' · ') : (finalState.landed ? 'Landing verified on leaderboard.' : finalState.reason))
           setArcadeSession(bank.playerId)
         } else {
           setPostMsg(data.error || 'Could not post flight.')
@@ -384,7 +442,7 @@ export function PlaneLanding() {
         const data = await res.json().catch(() => ({}))
         if (res.ok && data.ok) {
           if (Array.isArray(data.entries)) setEntries(data.entries)
-          setPostMsg(finalState.landed ? `Verified for ${guestName}! Sign in to earn SC.` : finalState.reason)
+          setPostMsg(finalState.landed ? 'Verified for ' + guestName + '! Sign in to earn SC.' : finalState.reason)
         } else {
           setPostMsg(data.error || 'Could not post score.')
         }
@@ -396,246 +454,666 @@ export function PlaneLanding() {
     }
   }, [bank.playerId, guestName])
 
-  const startFlight = useCallback(async () => {
+  const startFlight = useCallback(async (overrideMap?: MapChoice) => {
+    const choice = overrideMap ?? selectedMap
     let seed = Math.floor(Math.random() * 0x7ffffff0) + 1
+    let resolvedMapId: string | undefined = choice === 'random' ? undefined : choice
     runTokenRef.current = ''
     try {
       const res = await fetch('/api/plane-leaderboard', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'start' }),
+        body: JSON.stringify({ action: 'start', mapId: choice }),
       })
       const data = await res.json().catch(() => ({}))
       if (res.ok && data.ok && data.runToken && Number.isInteger(data.seed)) {
         seed = data.seed
         runTokenRef.current = data.runToken
+        if (typeof data.mapId === 'string') resolvedMapId = data.mapId
       }
     } catch { /* local fallback */ }
 
-    const sc = scenarioFromSeed(seed)
+    const sc = scenarioFromSeed(seed, resolvedMapId)
     const init = initialState(sc)
-    const initCtrl: PlaneControl = { throttle: init.throttle, pitch: init.pitch, bank: 0, flaps: init.flaps, gear: false }
     scenarioRef.current = sc
     stateRef.current = init
-    ctrlRef.current = initCtrl
     eventsRef.current = []
+    lastQuantRef.current = null
+    pointerStickRef.current = { id: null, ox: 0, oy: 0, x: 0, y: 0 }
+    pointerLeverRef.current = { id: null, grabOffset: 0 }
+    leverValRef.current = 48
+    brakeKeyRef.current = false
+    flapsRef.current = init.flaps
+    keysRef.current.clear()
+    kbSmoothRef.current = { x: 0, y: 0, idlePause: 0, lastMs: performance.now() }
+
     phaseRef.current = 'flying'
     setScenario(sc)
     setHud(init)
-    setCtrl(initCtrl)
+    setLeverUi(48)
+    setFlapsUi(init.flaps)
+    setStickVis({ active: false, ox: 0, oy: 0, dx: 0, dy: 0 })
+    setLeverDragging(false)
     setGrade(null)
     setPostMsg('')
     setPhase('flying')
-  }, [])
+  }, [selectedMap])
 
-  // Keyboard controls
+  // Keyboard handlers (Landle-style smooth analog ramping + throttle detent)
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (phaseRef.current !== 'flying') return
-      const c = ctrlRef.current
-      if (e.key === 'w' || e.key === 'W') { e.preventDefault(); recordControl({ ...c, pitch: Math.max(-14, c.pitch - 1.5) }) }
-      else if (e.key === 's' || e.key === 'S') { e.preventDefault(); recordControl({ ...c, pitch: Math.min(18, c.pitch + 1.5) }) }
-      else if (e.key === 'a' || e.key === 'A') { e.preventDefault(); recordControl({ ...c, bank: Math.max(-20, c.bank - 2.5) }) }
-      else if (e.key === 'd' || e.key === 'D') { e.preventDefault(); recordControl({ ...c, bank: Math.min(20, c.bank + 2.5) }) }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); recordControl({ ...c, throttle: Math.min(1, Math.round((c.throttle + 0.08) * 100) / 100) }) }
-      else if (e.key === 'ArrowDown') { e.preventDefault(); recordControl({ ...c, throttle: Math.max(0, Math.round((c.throttle - 0.08) * 100) / 100) }) }
-      else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); recordControl({ ...c, flaps: ((c.flaps + 1) % 3) as 0 | 1 | 2 }) }
-      else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); recordControl({ ...c, gear: !c.gear }) }
+    const codeMap: Record<string, string> = {
+      KeyW: 'w', KeyS: 's', KeyA: 'a', KeyD: 'd',
+      ArrowUp: 'arrowUp', ArrowDown: 'arrowDown', ArrowLeft: 'left', ArrowRight: 'right',
+      KeyE: 'powerUp', KeyQ: 'powerDown', PageUp: 'pageUp', PageDown: 'pageDown', Space: 'brake', KeyB: 'brake',
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [recordControl])
+    const onDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return
+      if (e.metaKey || e.ctrlKey) return
+      const mapped = codeMap[e.code]
+      if (phaseRef.current !== 'flying') {
+        if (e.code === 'KeyR' && phaseRef.current === 'done') {
+          e.preventDefault()
+          startFlight()
+        }
+        return
+      }
+      if (mapped) {
+        e.preventDefault()
+        keysRef.current.add(mapped)
+        if (mapped === 'brake') brakeKeyRef.current = true
+      } else if (e.code === 'KeyF' && !e.repeat) {
+        e.preventDefault()
+        const next = ((flapsRef.current + 1) % 3) as 0 | 1 | 2
+        flapsRef.current = next
+        setFlapsUi(next)
+      } else if (e.code === 'KeyR' && !e.repeat) {
+        e.preventDefault()
+        startFlight()
+      }
+    }
+    const onUp = (e: KeyboardEvent) => {
+      const mapped = codeMap[e.code]
+      if (!mapped) return
+      keysRef.current.delete(mapped)
+      if (mapped === 'brake') {
+        brakeKeyRef.current = false
+        if (leverValRef.current < 0) {
+          leverValRef.current = 0
+          setLeverUi(0)
+        }
+      }
+    }
+    const onBlur = () => {
+      keysRef.current.clear()
+      brakeKeyRef.current = false
+    }
+    window.addEventListener('keydown', onDown)
+    window.addEventListener('keyup', onUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onDown)
+      window.removeEventListener('keyup', onUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [startFlight])
 
-  // Fixed-timestep simulation loop (20 Hz) + canvas render
+  // Main 20 Hz simulation loop + 60 fps smooth canvas render
   useEffect(() => {
-    const draw = () => {
-      const cv = canvasRef.current
-      if (!cv) return
-      const ctx = cv.getContext('2d')
-      if (!ctx) return
-      drawCockpit(ctx, cv.width, cv.height, stateRef.current, scenarioRef.current)
-    }
-    draw()
     if (phase !== 'flying') return
-
-    let acc = 0
-    let last = performance.now()
     let raf = 0
+    let last = performance.now()
+    let acc = 0
 
-    const loop = (now: number) => {
-      acc += Math.min(0.15, (now - last) / 1000)
+    const rampAxis = (cur: number, dir: number, dt: number, riseSec: number, fallSec: number) => {
+      if (dir === 0) {
+        return cur - Math.sign(cur) * Math.min(Math.abs(cur), dt / fallSec)
+      }
+      if (cur * dir < 0.4) return dir * 0.4
+      return Math.max(-1, Math.min(1, cur + dir * dt * (0.6 / riseSec)))
+    }
+
+    const sampleInput = (dtSec: number) => {
+      const keys = keysRef.current
+      const kb = kbSmoothRef.current
+
+      // Smooth throttle ramping via E / Q or PageUp / PageDown with 0.35s IDLE detent pause
+      const thrDir = (keys.has('powerUp') || keys.has('pageUp') ? 1 : 0) - (keys.has('powerDown') || keys.has('pageDown') ? 1 : 0)
+      if (thrDir !== 0 && pointerLeverRef.current.id === null) {
+        if (kb.idlePause > 0) {
+          kb.idlePause = Math.max(0, kb.idlePause - dtSec)
+        } else {
+          const prev = leverValRef.current
+          const rate = prev < 0 || (thrDir < 0 && prev <= 0) ? 10 : 52
+          let next = Math.max(-2, Math.min(100, prev + thrDir * dtSec * rate))
+          if (prev > 0 && next <= 0) {
+            next = 0
+            kb.idlePause = 0.35
+          }
+          leverValRef.current = next
+        }
+      } else {
+        kb.idlePause = 0
+      }
+
+      // Keyboard analog stick ramping
+      const kPitch = (keys.has('w') || keys.has('arrowUp') ? 1 : 0) - (keys.has('s') || keys.has('arrowDown') ? 1 : 0)
+      const kRoll = (keys.has('d') || keys.has('right') ? 1 : 0) - (keys.has('a') || keys.has('left') ? 1 : 0)
+      kb.y = rampAxis(kb.y, kPitch, dtSec, 0.20, 0.10)
+      kb.x = rampAxis(kb.x, kRoll, dtSec, 0.15, 0.08)
+
+      // Pointer stick overrides keyboard when actively held
+      const ps = pointerStickRef.current
+      const sx = ps.id !== null ? ps.x : kb.x
+      const rawSy = ps.id !== null ? ps.y : kb.y
+      // Invert before quantizing so recorded events always contain the effective pitch.
+      const sy = rawSy === 0 ? 0 : invertRef.current ? -rawSy : rawSy
+      const lever = brakeKeyRef.current ? -2 : leverValRef.current
+
+      return { sx, sy, lever }
+    }
+
+    const tickLoop = (now: number) => {
+      const dtSec = Math.min(0.1, (now - last) / 1000)
       last = now
-      let finished = false
+      acc += dtSec
+
+      const { sx, sy, lever } = sampleInput(dtSec)
+
       while (acc >= DT && phaseRef.current === 'flying') {
         acc -= DT
-        const next = stepPlane(stateRef.current, ctrlRef.current, scenarioRef.current)
+        const st = stateRef.current
+        const q = quantizeAnalogControl(sx, sy, lever, flapsRef.current)
+        const prevQ = lastQuantRef.current
+        if (
+          !prevQ ||
+          prevQ.lever !== q.lever ||
+          prevQ.pitch !== q.pitch ||
+          prevQ.bank !== q.bank ||
+          prevQ.flaps !== q.flaps ||
+          prevQ.gear !== q.gear
+        ) {
+          eventsRef.current.push([st.tick, q.lever, q.pitch, q.bank, q.flaps, q.gear])
+          lastQuantRef.current = q
+        }
+
+        const ctrl: PlaneControl = {
+          throttle: q.lever > 0 ? q.lever / 100 : 0,
+          brake: q.lever < 0 ? Math.min(1, -q.lever / 2) : 0,
+          pitch: q.pitch,
+          bank: q.bank,
+          flaps: q.flaps,
+          gear: q.gear === 1,
+        }
+
+        const next = stepPlane(st, ctrl, scenarioRef.current)
         stateRef.current = next
         if (next.landed || next.crashed || next.tick >= MAX_TICKS) {
+          if (!next.landed && !next.crashed) {
+            next.crashed = true
+            next.reason = 'Approach timed out'
+          }
           phaseRef.current = 'done'
-          finished = true
+          const g = gradeTouchdown(next)
+          setHud(next)
+          setLeverUi(Math.round(lever))
+          setGrade(g)
+          setPhase('done')
+          submitFlight(next, g)
           break
         }
       }
-      setHud(stateRef.current)
-      draw()
-      if (finished) {
-        setPhase('done')
-        void submitRun(stateRef.current)
+
+      const c = canvasRef.current
+      if (c) {
+        const ctx = c.getContext('2d')
+        if (ctx) drawCockpitScene(ctx, c.width, c.height, stateRef.current, scenarioRef.current)
+      }
+      if (phaseRef.current === 'flying') {
+        setHud({ ...stateRef.current })
+        setLeverUi(Math.round(leverValRef.current))
+        raf = requestAnimationFrame(tickLoop)
+      }
+    }
+
+    raf = requestAnimationFrame(tickLoop)
+    return () => cancelAnimationFrame(raf)
+  }, [phase, submitFlight])
+
+  // Floating Landle-style virtual thumbstick handlers
+  const onStickDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (phaseRef.current !== 'flying') return
+    if (pointerStickRef.current.id !== null && pointerStickRef.current.id !== e.pointerId) return
+    e.preventDefault()
+    try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* ignore */ }
+    const rect = stageRef.current?.getBoundingClientRect()
+    const ox = rect ? e.clientX - rect.left : e.clientX
+    const oy = rect ? e.clientY - rect.top : e.clientY
+    pointerStickRef.current = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: 0, y: 0 }
+    setStickVis({ active: true, ox, oy, dx: 0, dy: 0 })
+  }
+
+  const onStickMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const ps = pointerStickRef.current
+    if (ps.id !== e.pointerId) return
+    if (e.cancelable) e.preventDefault()
+    let dx = e.clientX - ps.ox
+    let dy = e.clientY - ps.oy
+    const dist = Math.hypot(dx, dy)
+    if (dist > STICK_RADIUS) {
+      dx = (dx / dist) * STICK_RADIUS
+      dy = (dy / dist) * STICK_RADIUS
+    }
+    if (dist > 16 && !hasSteered) setHasSteered(true)
+    ps.x = applyDeadzone(dx / STICK_RADIUS)
+    ps.y = applyDeadzone(-dy / STICK_RADIUS)
+    setStickVis((prev) => ({ ...prev, dx, dy }))
+  }
+
+  const onStickUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointerStickRef.current.id !== e.pointerId) return
+    pointerStickRef.current = { id: null, ox: 0, oy: 0, x: 0, y: 0 }
+    setStickVis({ active: false, ox: 0, oy: 0, dx: 0, dy: 0 })
+  }
+
+  // Right-side vertical Landle-style POWER / BRAKE lever handlers
+  const setLeverFromClientY = (clientY: number) => {
+    const track = leverTrackRef.current
+    if (!track) return
+    const rect = track.getBoundingClientRect()
+    const frac = (rect.bottom - clientY) / Math.max(1, rect.height)
+    const val = fracToLever(frac)
+    leverValRef.current = val
+    setLeverUi(Math.round(val))
+  }
+
+  const onLeverDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (phaseRef.current !== 'flying') return
+    if (pointerLeverRef.current.id !== null && pointerLeverRef.current.id !== e.pointerId) return
+    e.preventDefault()
+    e.stopPropagation()
+    try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* ignore */ }
+    const knob = leverKnobRef.current
+    let grabOffset = 0
+    if (knob) {
+      const kr = knob.getBoundingClientRect()
+      const delta = (kr.top + kr.bottom) / 2 - e.clientY
+      if (Math.abs(delta) <= 32) grabOffset = delta
+    }
+    pointerLeverRef.current = { id: e.pointerId, grabOffset }
+    setLeverDragging(true)
+    if (!grabOffset) setLeverFromClientY(e.clientY)
+  }
+
+  const onLeverMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointerLeverRef.current.id !== e.pointerId) return
+    e.preventDefault()
+    e.stopPropagation()
+    setLeverFromClientY(e.clientY + pointerLeverRef.current.grabOffset)
+  }
+
+  const onLeverUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointerLeverRef.current.id !== e.pointerId) return
+    pointerLeverRef.current = { id: null, grabOffset: 0 }
+    setLeverDragging(false)
+  }
+
+  // Mobile browsers may only synthesize clicks for the primary touch.
+  // Activate flight buttons directly for every touch, while retaining mouse and keyboard clicks.
+  const buttonTouchesRef = useRef(new Map<number, { button: HTMLButtonElement; x: number; y: number }>())
+  const touchHandledRef = useRef(new WeakMap<HTMLButtonElement, number>())
+  const touchButton = (action: () => void) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (e.pointerType !== 'touch' || e.currentTarget.disabled) {
+        touchHandledRef.current.delete(e.currentTarget)
         return
       }
-      raf = requestAnimationFrame(loop)
-    }
-    raf = requestAnimationFrame(loop)
-    return () => cancelAnimationFrame(raf)
-  }, [phase, submitRun])
+      e.stopPropagation()
+      e.preventDefault()
+      touchHandledRef.current.delete(e.currentTarget)
+      buttonTouchesRef.current.set(e.pointerId, { button: e.currentTarget, x: e.clientX, y: e.clientY })
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (e.pointerType !== 'touch') return
+      const touch = buttonTouchesRef.current.get(e.pointerId)
+      if (!touch || touch.button !== e.currentTarget) return
+      buttonTouchesRef.current.delete(e.pointerId)
+      e.stopPropagation()
+      const r = e.currentTarget.getBoundingClientRect()
+      if (e.currentTarget.disabled || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return
+      touchHandledRef.current.set(e.currentTarget, performance.now())
+      action()
+    },
+    onPointerCancel: (e: React.PointerEvent<HTMLButtonElement>) => {
+      buttonTouchesRef.current.delete(e.pointerId)
+    },
+    onTouchEnd: (e: React.TouchEvent<HTMLButtonElement>) => {
+      // Suppress the compatibility click generated after a touch.
+      if (e.cancelable) e.preventDefault()
+    },
+    onClick: (e: React.MouseEvent<HTMLButtonElement>) => {
+      const handled = touchHandledRef.current.get(e.currentTarget)
+      touchHandledRef.current.delete(e.currentTarget)
+      if (e.detail !== 0 && handled !== undefined && performance.now() - handled < 800) {
+        e.preventDefault()
+        return
+      }
+      action()
+    },
+  })
+
+  const activeMap = getMapById(scenario.mapId) || VALORANT_MAPS[0]
+  const isTouchDevice = typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window)
+  const cue = coachingCue(hud, scenario, isTouchDevice, invertY)
+  const leverLabel = leverUi <= -2 ? 'BRAKES' : leverUi < 0 ? 'BRAKE' : leverUi === 0 ? 'IDLE' : leverUi + '%'
+  const knobBottomPct = leverToFrac(leverUi) * 100
+  const instruments = flightInstruments(hud, scenario)
 
   return (
-    <div className="plane-wrap" data-testid="game-plane">
-      <div className="plane-head">
+    <div ref={shellRef} className={'plane-shell' + (phase === 'flying' ? ' is-flying' : '')}>
+      <div className="plane-header">
         <div>
-          <div className="plane-kicker">STACKCADE FLIGHT DECK · FINAL APPROACH</div>
           <h2 className="plane-title">Pile-t Plane Landing</h2>
           <p className="plane-sub">
-            Fight the crosswind, manage airspeed &amp; flaps, <b>drop your landing gear</b>, and flare softly into the green touchdown zone.
+            Land across 12 Valorant maps with Landle-style analog stick &amp; power lever. Gear is down and locked.
           </p>
         </div>
-        <button type="button" className="plane-launch-btn" onClick={startFlight}>
-          {phase === 'flying' ? 'Restart Approach' : phase === 'done' ? 'Fly Again' : 'Start Approach'}
-        </button>
+        <div className="plane-top-actions">
+          <span className="plane-map-pill" style={{ borderColor: activeMap.palette.accent }}>
+            <i className="plane-map-dot" style={{ background: activeMap.palette.accent }} />
+            <strong>{activeMap.name}</strong>
+            <small>{activeMap.region}</small>
+          </span>
+        </div>
       </div>
 
       <ArcadeCashBar game="plane" />
-
       {!bank.playerId && (
-        <div className="plane-guest-row">
-          <label>
-            Pilot name:
-            <select
-              value={guestName}
-              onChange={(e) => {
-                setGuestName(e.target.value)
-                try { localStorage.setItem('plane-last-player', e.target.value) } catch {}
-              }}
-            >
-              {BANK_ROSTER.map((p) => <option key={p.id} value={p.name}>{p.name}</option>)}
-            </select>
-          </label>
+        <div className="plane-guest-bar">
+          <label htmlFor="plane-guest-select">Pilot:</label>
+          <select id="plane-guest-select" value={guestName} onChange={(e) => setGuestName(e.target.value)}>
+            {BANK_ROSTER.map((p) => (
+              <option key={p.id} value={p.name}>{p.name}</option>
+            ))}
+          </select>
+          <span>Sign in above to earn up to 66 SC per landing + PB &amp; #1 bonuses</span>
         </div>
       )}
 
-      <div className="plane-stage">
-        <canvas ref={canvasRef} width={640} height={380} className="plane-canvas" />
+      {/* Valorant Map Picker */}
+      <div className="plane-map-bar" role="radiogroup" aria-label="Choose Valorant landing map">
+        <button
+          type="button"
+          className={'plane-map-chip' + (selectedMap === 'random' ? ' is-active' : '')}
+          disabled={phase === 'flying'}
+          onClick={() => setSelectedMap('random')}
+        >
+          🎲 Random
+        </button>
+        {VALORANT_MAPS.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            className={'plane-map-chip' + (selectedMap === m.id ? ' is-active' : '')}
+            disabled={phase === 'flying'}
+            onClick={() => setSelectedMap(m.id)}
+          >
+            <i className="plane-map-dot" style={{ background: m.palette.accent }} />
+            {m.name}
+          </button>
+        ))}
+      </div>
+
+      {/* Dedicated instrument panel above the cockpit and its controls */}
+      <div className="plane-cockpit">
+        <div className="plane-instruments" role="group" aria-label="Flight instruments">
+          <div className="plane-top-hud">
+            <div className="plane-approach-tag">
+              <span className="plane-approach-map">{activeMap.name}</span>
+              <span className="plane-approach-rwy">{activeMap.runwayName}</span>
+            </div>
+            {phase === 'flying' && (
+              <div className={'plane-cue is-' + cue.tone} aria-live="polite" title={cue.text}>
+                <span className="plane-cue-full">{cue.text}</span>
+                <span className="plane-cue-short">{cue.short}</span>
+              </div>
+            )}
+          </div>
+          <dl className="plane-instrument-grid">
+            {instruments.map((item) => (
+              <div key={item.id} className={'plane-instrument tone-' + item.tone} data-instrument={item.id}>
+                <dt>{item.label}</dt>
+                <dd>
+                  <span className="plane-instrument-reading">
+                    <strong>{item.value}</strong><small>{item.unit}</small>
+                  </span>
+                  <span className="plane-instrument-detail">{item.detail}</span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+
+      {/* Main Interactive Flight Viewport with Landle-style Overlay Controls */}
+      <div className="plane-stage" ref={stageRef} data-pitch={hud.pitch.toFixed(2)}>
+        <canvas ref={canvasRef} width={760} height={420} className="plane-canvas" />
+
+        {/* Left/Center Floating Virtual Thumbstick Zone (Landle-style) */}
+        {phase === 'flying' && (
+          <div
+            className={'plane-stick-zone' + (stickVis.active ? ' is-using' : '') + (!hasSteered ? ' is-teach' : '')}
+            onPointerDown={onStickDown}
+            onPointerMove={onStickMove}
+            onPointerUp={onStickUp}
+            onPointerCancel={onStickUp}
+            onLostPointerCapture={onStickUp}
+            aria-label={invertY ? 'Flight control stick: drag down for nose up, drag up for nose down' : 'Flight control stick: drag up for nose up, drag down for nose down'}
+          >
+            {!stickVis.active && !hasSteered && (
+              <div className="plane-ghost-stick" aria-hidden="true">
+                <div className="plane-ghost-ring">
+                  <span className="plane-arrow u" />
+                  <span className="plane-arrow d" />
+                  <span className="plane-arrow l" />
+                  <span className="plane-arrow r" />
+                  <i className="plane-ghost-knob" />
+                </div>
+                <div className="plane-ghost-label">
+                  Drag to fly
+                  <small>{invertY ? '↓ Drag / S: nose up · ↑ Drag / W: nose down' : '↑ Drag / W: nose up · ↓ Drag / S: nose down'}</small>
+                </div>
+              </div>
+            )}
+
+            {stickVis.active && (
+              <div
+                className="plane-stick-ring"
+                style={{ left: stickVis.ox + 'px', top: stickVis.oy + 'px' }}
+                aria-hidden="true"
+              >
+                <span className="plane-arrow u" />
+                <span className="plane-arrow d" />
+                <span className="plane-arrow l" />
+                <span className="plane-arrow r" />
+                <i
+                  className="plane-stick-knob"
+                  style={{ transform: 'translate(' + stickVis.dx + 'px, ' + stickVis.dy + 'px)' }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Right-side Vertical POWER / IDLE / BRAKE Lever (Landle-style, independent multitouch) */}
+        {phase === 'flying' && (
+          <div
+            className={'plane-lever' + (leverDragging ? ' is-on' : '') + (leverUi < 0 ? ' is-brk' : '')}
+            onPointerDown={onLeverDown}
+            onPointerMove={onLeverMove}
+            onPointerUp={onLeverUp}
+            onPointerCancel={onLeverUp}
+            onLostPointerCapture={onLeverUp}
+            role="slider"
+            aria-label="Power and brake lever"
+            aria-valuemin={-2}
+            aria-valuemax={100}
+            aria-valuenow={leverUi}
+          >
+            <div className="plane-lever-track" ref={leverTrackRef}>
+              <div className="plane-lever-brk-zone" />
+              <div className="plane-lever-idle-mark" />
+              <div
+                className="plane-lever-knob"
+                ref={leverKnobRef}
+                style={{ bottom: knobBottomPct + '%' }}
+              />
+            </div>
+            <span className="plane-lever-lab">{leverLabel}</span>
+          </div>
+        )}
+
+        {/* Idle Start Overlay */}
         {phase === 'idle' && (
           <div className="plane-overlay">
             <div className="plane-overlay-card">
-              <h3>Ready for Final Approach</h3>
-              <p>Keep PAPI lights <b>2 White / 2 Red</b>, stay centered, drop <b>GEAR</b>, and flare gently at touchdown.</p>
-              <button type="button" className="plane-launch-btn" onClick={startFlight}>Begin Approach</button>
+              <span className="plane-overlay-kicker">
+                {selectedMap === 'random' ? 'RANDOM VALORANT MAP' : (activeMap.name.toUpperCase() + ' · ' + activeMap.region.toUpperCase())}
+              </span>
+              <h3>Cleared for Final Approach</h3>
+              <p className="plane-overlay-flavor">
+                {selectedMap === 'random'
+                  ? 'Server picks one of 12 Valorant maps on launch. Drag anywhere to steer, slide POWER on the right, and flare gently before touchdown. Gear is already down and locked.'
+                  : activeMap.flavor}
+              </p>
+              <div className="plane-overlay-hints">
+                <span>{invertY ? 'Drag down / S / ↓: Nose up' : 'Drag up / W / ↑: Nose up'}</span>
+                <span>{invertY ? 'Drag up / W / ↑: Nose down' : 'Drag down / S / ↓: Nose down'}</span>
+                <span>🕹️ A/D &amp; ←→: Bank</span>
+                <span>⚡ Right Lever / E &amp; Q: Power &amp; Brakes</span>
+                <span>F: Flaps</span>
+              </div>
+              <button type="button" className="plane-start-btn" onClick={() => startFlight()}>
+                ✈ Launch Approach
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Result Overlay */}
+        {phase === 'done' && grade && (
+          <div className="plane-overlay">
+            <div className={'plane-overlay-card plane-result-card grade-' + grade.grade.toLowerCase()}>
+              <div className="plane-result-top">
+                <span className="plane-grade-badge">{grade.grade}</span>
+                <span className="plane-result-map">{activeMap.name}</span>
+              </div>
+              <div className="plane-score-big">
+                {grade.score} <span>/ 1,000</span>
+              </div>
+              <p className="plane-reason">{hud.reason}</p>
+              <div className="plane-breakdown">
+                <div><span>Sink ({grade.sinkRate} m/s)</span><b>{grade.breakdown.sink}/320</b></div>
+                <div><span>Center ({grade.centerline}m)</span><b>{grade.breakdown.center}/260</b></div>
+                <div><span>Zone ({grade.touchdownX}m)</span><b>{grade.breakdown.zone}/240</b></div>
+                <div><span>Speed/Flare ({grade.speedKts}kt)</span><b>{grade.breakdown.speed}/180</b></div>
+              </div>
+              {postMsg && <p className="plane-post-msg">{posting ? 'Verifying flight…' : postMsg}</p>}
+              <div className="plane-result-actions">
+                <button type="button" className="plane-start-btn" onClick={() => startFlight()}>
+                  ✈ Fly Again
+                </button>
+                <button
+                  type="button"
+                  className="plane-secondary-btn"
+                  onClick={() => {
+                    phaseRef.current = 'idle'
+                    setPhase('idle')
+                  }}
+                >
+                  Change Map
+                </button>
+              </div>
             </div>
           </div>
         )}
       </div>
 
-      <div className="plane-controls">
-        <div className="plane-ctrl-group">
-          <label className="plane-ctrl-label">Throttle <b>{Math.round(ctrl.throttle * 100)}%</b></label>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={Math.round(ctrl.throttle * 100)}
-            disabled={phase !== 'flying'}
-            onChange={(e) => recordControl({ ...ctrl, throttle: Number(e.target.value) / 100 })}
-          />
-        </div>
-
-        <div className="plane-ctrl-group">
-          <span className="plane-ctrl-label">Pitch <b>{ctrl.pitch.toFixed(1)}°</b> <small>(W/S)</small></span>
-          <div className="plane-btn-row">
-            <button type="button" disabled={phase !== 'flying'} onClick={() => recordControl({ ...ctrl, pitch: Math.max(-14, ctrl.pitch - 2) })}>Nose Down</button>
-            <button type="button" disabled={phase !== 'flying'} onClick={() => recordControl({ ...ctrl, pitch: 0 })}>Level</button>
-            <button type="button" disabled={phase !== 'flying'} onClick={() => recordControl({ ...ctrl, pitch: Math.min(18, ctrl.pitch + 2) })}>Flare Up</button>
-          </div>
-        </div>
-
-        <div className="plane-ctrl-group">
-          <span className="plane-ctrl-label">Bank / Align <b>{ctrl.bank.toFixed(0)}°</b> <small>(A/D)</small></span>
-          <div className="plane-btn-row">
-            <button type="button" disabled={phase !== 'flying'} onClick={() => recordControl({ ...ctrl, bank: Math.max(-20, ctrl.bank - 3) })}>◀ Left</button>
-            <button type="button" disabled={phase !== 'flying'} onClick={() => recordControl({ ...ctrl, bank: 0 })}>Center</button>
-            <button type="button" disabled={phase !== 'flying'} onClick={() => recordControl({ ...ctrl, bank: Math.min(20, ctrl.bank + 3) })}>Right ▶</button>
-          </div>
-        </div>
-
-        <div className="plane-ctrl-group plane-systems">
-          <div className="plane-sys-box">
-            <span className="plane-ctrl-label">Flaps <small>(F)</small></span>
-            <div className="plane-btn-row">
-              {([0, 1, 2] as const).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  disabled={phase !== 'flying'}
-                  className={ctrl.flaps === f ? 'is-on' : ''}
-                  onClick={() => recordControl({ ...ctrl, flaps: f })}
-                >
-                  {f}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="plane-sys-box">
-            <span className="plane-ctrl-label">Landing Gear <small>(G)</small></span>
-            <button
-              type="button"
-              disabled={phase !== 'flying'}
-              className={'plane-gear-btn ' + (ctrl.gear ? 'is-down' : 'is-up')}
-              onClick={() => recordControl({ ...ctrl, gear: !ctrl.gear })}
-            >
-              {ctrl.gear ? '● GEAR DOWN' : '▲ DROP GEAR'}
-            </button>
-          </div>
-        </div>
       </div>
 
-      {phase === 'done' && grade && (
-        <div className={'plane-debrief ' + (grade.score > 0 ? 'is-landed' : 'is-crash')}>
-          <div className="plane-debrief-top">
-            <span className="plane-grade">{grade.grade}</span>
-            <span className="plane-score">{grade.score} / 1,000 pts</span>
-            <button type="button" className="plane-launch-btn" onClick={startFlight}>Next Approach</button>
-          </div>
-          <div className="plane-debrief-reason">{hud.reason}</div>
-          <div className="plane-debrief-stats">
-            <div><span>Sink Rate</span><b>{grade.sinkRate} m/s</b><small>{grade.breakdown.sink}/320</small></div>
-            <div><span>Centerline</span><b>{grade.centerline} m</b><small>{grade.breakdown.center}/260</small></div>
-            <div><span>Touchdown</span><b>{grade.touchdownX} m</b><small>{grade.breakdown.zone}/240</small></div>
-            <div><span>Speed</span><b>{grade.speedKts} kts</b><small>{grade.breakdown.speed}/180</small></div>
-          </div>
-          {(posting || postMsg) && <div className="plane-post-msg">{posting ? 'Verifying flight on server…' : postMsg}</div>}
+      {/* Compact Systems Bar (Flaps, Invert Y, Restart) */}
+      <div className="plane-sys-strip">
+        <div className="plane-flaps-group" role="group" aria-label="Flaps setting">
+          <span className="plane-sys-lbl">Flaps <small>(F)</small></span>
+          {([0, 1, 2] as const).map((f) => (
+            <button
+              key={f}
+              type="button"
+              disabled={phase !== 'flying'}
+              className={'plane-flap-btn' + (flapsUi === f ? ' is-on' : '')}
+              {...touchButton(() => {
+                if (phaseRef.current !== 'flying') return
+                flapsRef.current = f
+                setFlapsUi(f)
+              })}
+            >
+              {f}
+            </button>
+          ))}
         </div>
-      )}
 
-      <div className="plane-board">
+        <button
+          type="button"
+          className={'plane-toggle-btn' + (invertY ? ' is-on' : '')}
+          {...touchButton(toggleInvertY)}
+          aria-pressed={invertY}
+          title={invertY ? 'Flight-stick controls: drag down for nose up. Click to switch to drag up for nose up.' : 'Standard controls: drag up for nose up. Click to switch to flight-stick controls.'}
+        >
+          {invertY ? 'Invert Y: ON' : 'Invert Y: OFF'}
+        </button>
+
+        {phase === 'flying' && (
+          <button
+            type="button"
+            className="plane-toggle-btn"
+            {...touchButton(() => { void startFlight() })}
+            title="Restart approach (R)"
+          >
+            ↺ Retry
+          </button>
+        )}
+      </div>
+
+      {/* Leaderboard */}
+      <div className="plane-lb">
         <h3>Pile-t Plane Landing Leaderboard</h3>
         {entries.length === 0 ? (
-          <p className="plane-empty">No landings logged yet. Be the first pilot on the board!</p>
+          <p className="plane-lb-empty">No verified landings yet. Be the first to butter a Valorant map!</p>
         ) : (
-          <div className="plane-table-wrap">
-            <table>
+          <div className="plane-lb-wrap">
+            <table className="plane-lb-table">
               <thead>
-                <tr><th>#</th><th>Pilot</th><th>Best</th><th>Grade</th><th>Sink</th><th>Center</th><th>Landings</th></tr>
+                <tr>
+                  <th>#</th>
+                  <th>Pilot</th>
+                  <th>Score</th>
+                  <th>Grade</th>
+                  <th>Map</th>
+                  <th>Sink</th>
+                  <th>Center</th>
+                  <th>Landings</th>
+                </tr>
               </thead>
               <tbody>
                 {entries.map((e, i) => (
                   <tr key={e.id || e.player}>
                     <td>{i + 1}</td>
-                    <td><b>{e.player}</b></td>
-                    <td>{e.score}</td>
-                    <td>{e.grade || '—'}</td>
-                    <td>{e.sinkRate != null ? e.sinkRate + ' m/s' : '—'}</td>
-                    <td>{e.centerline != null ? e.centerline + ' m' : '—'}</td>
+                    <td><strong>{e.player}</strong></td>
+                    <td className="plane-lb-score">{e.score}</td>
+                    <td><span className={'plane-lb-grade grade-' + String(e.grade || 'firm').toLowerCase()}>{e.grade || '—'}</span></td>
+                    <td>{e.mapName || '—'}</td>
+                    <td>{typeof e.sinkRate === 'number' ? (e.sinkRate + ' m/s') : '—'}</td>
+                    <td>{typeof e.centerline === 'number' ? (e.centerline + 'm') : '—'}</td>
                     <td>{e.landings ?? 1}</td>
                   </tr>
                 ))}

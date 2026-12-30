@@ -5386,7 +5386,32 @@ var require_plane_sim = __commonJS({
     var RUNWAY_HALF_WIDTH = 22;
     var IDEAL_TD_START = 140;
     var IDEAL_TD_END = 320;
-    var MAX_EVENTS = 1200;
+    var MAX_EVENTS = 1600;
+    var VALORANT_MAPS = [
+      { id: "ascent", name: "Ascent", region: "Venice, Italy", runwayName: "RWY 09 \xB7 PIAZZA STRIP", runwayLength: 1220, windScale: 1, weather: "clear" },
+      { id: "bind", name: "Bind", region: "Rabat, Morocco", runwayName: "RWY 27 \xB7 TELEPORTER APRON", runwayLength: 1180, windScale: 1.12, weather: "dust" },
+      { id: "haven", name: "Haven", region: "Thimphu, Bhutan", runwayName: "RWY 14 \xB7 MONASTERY RIDGE", runwayLength: 1150, windScale: 1.05, weather: "mist" },
+      { id: "split", name: "Split", region: "Tokyo, Japan", runwayName: "RWY 32 \xB7 NEON CORRIDOR", runwayLength: 1120, windScale: 0.95, weather: "neon" },
+      { id: "icebox", name: "Icebox", region: "Bennett Island, Russia", runwayName: "RWY 04 \xB7 KINGDOM DOCK", runwayLength: 1260, windScale: 1.18, weather: "snow" },
+      { id: "breeze", name: "Breeze", region: "Bermuda Triangle", runwayName: "RWY 18 \xB7 CORAL AIRSTRIP", runwayLength: 1300, windScale: 1.1, weather: "clear" },
+      { id: "fracture", name: "Fracture", region: "Santa Fe, USA", runwayName: "RWY 22 \xB7 COLLIDER DECK", runwayLength: 1160, windScale: 1.08, weather: "dust" },
+      { id: "pearl", name: "Pearl", region: "Lisbon, Portugal", runwayName: "RWY 11 \xB7 BIO-DOME PIER", runwayLength: 1200, windScale: 0.85, weather: "rain" },
+      { id: "lotus", name: "Lotus", region: "Western Ghats, India", runwayName: "RWY 07 \xB7 TEMPLE TERRACE", runwayLength: 1180, windScale: 0.92, weather: "mist" },
+      { id: "sunset", name: "Sunset", region: "Los Angeles, USA", runwayName: "RWY 25 \xB7 BOULEVARD STRIP", runwayLength: 1240, windScale: 0.9, weather: "sunset" },
+      { id: "abyss", name: "Abyss", region: "S\xF8r-Jan, Norway", runwayName: "RWY 01 \xB7 VOID BRIDGE", runwayLength: 1080, windScale: 1.22, weather: "void" },
+      { id: "corrode", name: "Corrode", region: "Mont-Saint-Michel, France", runwayName: "RWY 19 \xB7 SALT CAUSEWAY", runwayLength: 1200, windScale: 1.15, weather: "rain" }
+    ];
+    function getMapById(mapId) {
+      if (typeof mapId !== "string") return null;
+      const clean = mapId.trim().toLowerCase();
+      return VALORANT_MAPS.find((m) => m.id === clean) || null;
+    }
+    function resolveMap(seed, mapId) {
+      const chosen = getMapById(mapId);
+      if (chosen) return chosen;
+      const idx = (seed >>> 0) % VALORANT_MAPS.length;
+      return VALORANT_MAPS[idx];
+    }
     function mulberry32(seed) {
       let a = seed >>> 0 || 1;
       return function() {
@@ -5403,11 +5428,22 @@ var require_plane_sim = __commonJS({
     function round2(v) {
       return Math.round(v * 100) / 100;
     }
-    function scenarioFromSeed(seed) {
+    function quantizeAnalogControl(sx, sy, lever, flaps) {
+      const qx = clamp(Math.round(clamp(sx, -1, 1) * 40) / 2, -20, 20);
+      const rawPitch = sy >= 0 ? -1.5 + sy * 16 : -1.5 + sy * 11;
+      const qPitch = clamp(Math.round(rawPitch * 2) / 2, -14, 18);
+      const qLever = clamp(Math.round(lever), -2, 100);
+      const qFlaps = flaps === 2 ? 2 : flaps === 1 ? 1 : 0;
+      const qGear = 1;
+      return { lever: qLever, pitch: qPitch, bank: qx, flaps: qFlaps, gear: qGear };
+    }
+    function scenarioFromSeed(seed, mapId) {
       const rng = mulberry32(seed);
+      const map = resolveMap(seed, mapId);
       const dir = rng() < 0.5 ? -1 : 1;
-      const crosswind = round2(dir * (1.2 + rng() * 6.3));
-      const gustAmp = round2(0.4 + rng() * 1.6);
+      const baseCrosswind = dir * (1.2 + rng() * 6);
+      const crosswind = round2(clamp(baseCrosswind * map.windScale, -8.2, 8.2));
+      const gustAmp = round2(clamp((0.4 + rng() * 1.5) * map.windScale, 0.3, 2.3));
       const gustFreq = round2(0.35 + rng() * 0.45);
       const gustPhase = round2(rng() * Math.PI * 2);
       const startAlt = Math.round(165 + rng() * 35);
@@ -5415,6 +5451,12 @@ var require_plane_sim = __commonJS({
       const startSpeed = Math.round(66 + rng() * 6);
       return {
         seed: seed >>> 0,
+        mapId: map.id,
+        mapName: map.name,
+        mapRegion: map.region,
+        runwayName: map.runwayName,
+        runwayEnd: map.runwayLength,
+        weather: map.weather,
         crosswind,
         gustAmp,
         gustFreq,
@@ -5435,14 +5477,16 @@ var require_plane_sim = __commonJS({
         vz: -3.2,
         // m/s vertical velocity (negative = descending)
         pitch: -1.5,
-        // degrees (-15..+18)
+        // degrees (-14..+18)
         bank: 0,
         // degrees (-20..+20)
         throttle: 0.48,
         // 0..1
+        brake: 0,
+        // 0..1 (speedbrake/spoiler drag when lever < 0)
         flaps: 1,
         // 0, 1, 2
-        gear: false,
+        gear: true,
         stalled: false,
         landed: false,
         crashed: false,
@@ -5452,13 +5496,15 @@ var require_plane_sim = __commonJS({
     function stepPlane(state, ctrl, scenario) {
       if (state.landed || state.crashed) return state;
       const t = state.tick * DT;
+      const runwayEnd = scenario && Number.isFinite(scenario.runwayEnd) ? scenario.runwayEnd : RUNWAY_END;
       const throttle = clamp(ctrl.throttle, 0, 1);
+      const brake = clamp(ctrl.brake || 0, 0, 1);
       const targetPitch = clamp(ctrl.pitch, -14, 18);
       const targetBank = clamp(ctrl.bank, -20, 20);
       const flaps = ctrl.flaps === 2 ? 2 : ctrl.flaps === 1 ? 1 : 0;
-      const gear = Boolean(ctrl.gear);
+      const gear = true;
       const pitch = state.pitch + (targetPitch - state.pitch) * 0.22;
-      const bank = state.bank + (targetBank - state.bank) * 0.22;
+      const bank = state.bank + (targetBank - state.bank) * 0.26;
       const stallSpeed = 44 - flaps * 5.5;
       const stalled = state.speed < stallSpeed;
       const groundEffect = state.alt < 10 ? (10 - state.alt) / 10 * 0.65 : 0;
@@ -5466,14 +5512,17 @@ var require_plane_sim = __commonJS({
       const baseDrag = 52e-5 * state.speed * state.speed;
       const flapDrag = flaps * 0.55;
       const gearDrag = gear ? 0.65 : 0;
+      const brakeDrag = brake * 2.4;
       const pitchGravity = -9.81 * Math.sin(pitch * Math.PI / 180) * 0.55;
-      const accel = thrust - baseDrag - flapDrag - gearDrag + pitchGravity;
+      const accel = thrust - baseDrag - flapDrag - gearDrag - brakeDrag + pitchGravity;
       const speed = clamp(state.speed + accel * DT, 22, 105);
       const liftFactor = clamp((speed - stallSpeed + 8) / 28, 0.15, 1.55);
-      const climbTarget = stalled ? -8.8 : (pitch * 0.52 + flaps * 0.55 - 3.1) * liftFactor + groundEffect - (gear ? 0.55 : 0);
+      const climbTarget = stalled ? -8.8 : (pitch * 0.52 + flaps * 0.55 - 3.1) * liftFactor + groundEffect - (gear ? 0.55 : 0) - brake * 0.4;
       const vz = state.vz + (climbTarget - state.vz) * 0.18;
       const windNow = scenario.crosswind + Math.sin(t * scenario.gustFreq + scenario.gustPhase) * scenario.gustAmp;
-      const bankSlip = Math.sin(bank * Math.PI / 180) * speed * 0.38;
+      const bankNorm = bank / 20;
+      const bankResponse = 0.75 * bankNorm + 0.25 * bankNorm * bankNorm * bankNorm;
+      const bankSlip = bankResponse * (19.5 + clamp(speed, 30, 90) * 0.04);
       const windFactor = state.alt < 6 ? 0.55 : 0.82;
       const vLat = bankSlip + windNow * windFactor;
       const nextX = state.x + speed * DT;
@@ -5489,6 +5538,7 @@ var require_plane_sim = __commonJS({
         pitch,
         bank,
         throttle,
+        brake,
         flaps,
         gear,
         stalled,
@@ -5496,7 +5546,7 @@ var require_plane_sim = __commonJS({
         crashed: false,
         reason: ""
       };
-      if (next.x > RUNWAY_END + 250) {
+      if (next.x > runwayEnd + 250) {
         next.crashed = true;
         next.reason = "Missed approach (flew past runway)";
         return next;
@@ -5504,13 +5554,10 @@ var require_plane_sim = __commonJS({
       if (next.alt <= 0) {
         next.alt = 0;
         const sinkRate = Math.max(0, -next.vz);
-        if (!next.gear) {
-          next.crashed = true;
-          next.reason = "Gear-up belly landing!";
-        } else if (next.x < RUNWAY_START - 10) {
+        if (next.x < RUNWAY_START - 10) {
           next.crashed = true;
           next.reason = "Touched down short of runway";
-        } else if (next.x > RUNWAY_END - 20) {
+        } else if (next.x > runwayEnd - 20) {
           next.crashed = true;
           next.reason = "Runway overrun";
         } else if (Math.abs(next.lateral) > RUNWAY_HALF_WIDTH) {
@@ -5547,7 +5594,7 @@ var require_plane_sim = __commonJS({
           speedKts: Math.round(state.speed * 1.944),
           centerline: round2(Math.abs(state.lateral)),
           touchdownX: Math.round(state.x),
-          gearDown: Boolean(state.gear),
+          gearDown: true,
           breakdown: { sink: 0, center: 0, zone: 0, speed: 0 }
         };
       }
@@ -5579,33 +5626,33 @@ var require_plane_sim = __commonJS({
         breakdown: { sink: sinkScore, center: centerScore, zone: zoneScore, speed: speedScore }
       };
     }
-    function replayPlane(seed, events) {
+    function replayPlane(seed, events, mapId) {
       if (!Number.isInteger(seed) || seed < 0 || seed > 4294967295) return { ok: false, error: "Invalid seed" };
       if (!Array.isArray(events) || events.length > MAX_EVENTS) return { ok: false, error: "Invalid input log" };
       let lastTick = -1;
       for (const ev of events) {
         if (!Array.isArray(ev) || ev.length !== 6) return { ok: false, error: "Malformed input event" };
-        const [tick, thr, pitch, bank, flaps, gear] = ev;
+        const [tick, thr, pitch, bank, flaps] = ev;
         if (!Number.isInteger(tick) || tick < 0 || tick >= MAX_TICKS || tick < lastTick) return { ok: false, error: "Invalid event tick" };
-        if (typeof thr !== "number" || !Number.isFinite(thr) || thr < 0 || thr > 100) return { ok: false, error: "Invalid throttle" };
+        if (typeof thr !== "number" || !Number.isFinite(thr) || thr < -2 || thr > 100) return { ok: false, error: "Invalid throttle" };
         if (typeof pitch !== "number" || !Number.isFinite(pitch) || pitch < -14 || pitch > 18) return { ok: false, error: "Invalid pitch" };
         if (typeof bank !== "number" || !Number.isFinite(bank) || bank < -20 || bank > 20) return { ok: false, error: "Invalid bank" };
         if (flaps !== 0 && flaps !== 1 && flaps !== 2) return { ok: false, error: "Invalid flaps" };
-        if (gear !== 0 && gear !== 1) return { ok: false, error: "Invalid gear" };
         lastTick = tick;
       }
-      const scenario = scenarioFromSeed(seed);
+      const scenario = scenarioFromSeed(seed, mapId);
       let state = initialState(scenario);
-      const ctrl = { throttle: state.throttle, pitch: state.pitch, bank: state.bank, flaps: state.flaps, gear: state.gear };
+      const ctrl = { throttle: state.throttle, brake: 0, pitch: state.pitch, bank: state.bank, flaps: state.flaps, gear: state.gear };
       let evIdx = 0;
       while (!state.landed && !state.crashed && state.tick < MAX_TICKS) {
         while (evIdx < events.length && events[evIdx][0] === state.tick) {
           const ev = events[evIdx];
-          ctrl.throttle = ev[1] / 100;
+          const lever = ev[1];
+          ctrl.throttle = lever > 0 ? lever / 100 : 0;
+          ctrl.brake = lever < 0 ? Math.min(1, -lever / 2) : 0;
           ctrl.pitch = ev[2];
           ctrl.bank = ev[3];
           ctrl.flaps = ev[4];
-          ctrl.gear = ev[5] === 1;
           evIdx++;
         }
         state = stepPlane(state, ctrl, scenario);
@@ -5622,6 +5669,8 @@ var require_plane_sim = __commonJS({
         reason: state.reason,
         durationSec: round2(state.tick * DT),
         crosswind: scenario.crosswind,
+        mapId: scenario.mapId,
+        mapName: scenario.mapName,
         ...result
       };
     }
@@ -5633,6 +5682,10 @@ var require_plane_sim = __commonJS({
       RUNWAY_HALF_WIDTH,
       IDEAL_TD_START,
       IDEAL_TD_END,
+      VALORANT_MAPS,
+      getMapById,
+      resolveMap,
+      quantizeAnalogControl,
       scenarioFromSeed,
       initialState,
       stepPlane,
@@ -5691,8 +5744,8 @@ function safeEqual(left, right) {
 function runSig(key, payload) {
   return b64url(crypto2.createHmac("sha256", "stack-plane-run-v1:" + key).update(payload).digest());
 }
-function issueRunToken(seed, owner) {
-  const payload = b64url(JSON.stringify({ game: "plane", seed, startedAt: Date.now(), nonce: crypto2.randomBytes(12).toString("hex"), ...owner ? { owner } : {} }));
+function issueRunToken(seed, owner, mapId) {
+  const payload = b64url(JSON.stringify({ game: "plane", seed, ...mapId ? { mapId } : {}, startedAt: Date.now(), nonce: crypto2.randomBytes(12).toString("hex"), ...owner ? { owner } : {} }));
   return payload + "." + runSig(signingKey(), payload);
 }
 function readRunToken(token) {
@@ -5891,8 +5944,10 @@ module.exports = async function handler(req, res) {
     if (action === "start") {
       const seed = crypto2.randomInt(1, 2147483647);
       const owner = arcade.sessionOwner(req);
-      const runToken = issueRunToken(seed, owner);
-      return send(res, 200, { ok: true, seed, runToken, scenario: planeSim.scenarioFromSeed(seed) });
+      const requestedMap = typeof body.mapId === "string" && body.mapId !== "random" ? planeSim.getMapById(body.mapId) : null;
+      const resolvedMap = requestedMap || planeSim.resolveMap(seed);
+      const runToken = issueRunToken(seed, owner, resolvedMap.id);
+      return send(res, 200, { ok: true, seed, mapId: resolvedMap.id, runToken, scenario: planeSim.scenarioFromSeed(seed, resolvedMap.id) });
     }
     if (action !== "submit") return send(res, 400, { ok: false, error: "Unknown action" });
     const player = ctx ? ctx.player : cleanName(body.player);
@@ -5901,7 +5956,7 @@ module.exports = async function handler(req, res) {
     if (!run) return send(res, 400, { ok: false, error: "Invalid or expired flight token" });
     if (Date.now() - run.startedAt > RUN_TOKEN_MAX_AGE_MS) return send(res, 400, { ok: false, error: "Flight token expired" });
     if (arcade.ownerMismatch(ctx, run)) return send(res, 403, { ok: false, error: "Session mismatch" });
-    const replay = planeSim.replayPlane(run.seed, body.events);
+    const replay = planeSim.replayPlane(run.seed, body.events, run.mapId);
     if (!replay.ok) return send(res, 400, { ok: false, error: replay.error || "Invalid flight replay" });
     const score = replay.score;
     const now = Date.now();
@@ -5924,6 +5979,8 @@ module.exports = async function handler(req, res) {
         grade: improved ? replay.grade : prev.grade,
         sinkRate: improved ? replay.sinkRate : prev.sinkRate,
         centerline: improved ? replay.centerline : prev.centerline,
+        mapId: improved ? replay.mapId : prev.mapId || null,
+        mapName: improved ? replay.mapName : prev.mapName || null,
         landings: (prev.landings || 0) + (replay.landed ? 1 : 0),
         updatedAt: improved ? nowIso : prev.updatedAt
       } : score > 0 ? {
@@ -5933,6 +5990,8 @@ module.exports = async function handler(req, res) {
         grade: replay.grade,
         sinkRate: replay.sinkRate,
         centerline: replay.centerline,
+        mapId: replay.mapId,
+        mapName: replay.mapName,
         landings: replay.landed ? 1 : 0,
         updatedAt: nowIso
       } : null;

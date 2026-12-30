@@ -68,7 +68,7 @@ function zoomedOrKeyboard() {
 const INTERACTIVE = [
   'a[href]', 'button:not(.tab-loop)', 'input', 'textarea', 'select', 'label', 'summary', 'option',
   '[role="button"]', '[role="link"]', '[role="tab"]', '[role="dialog"]', '[contenteditable="true"]', '[tabindex]:not(.tab-loop)',
-  'canvas', '.flappy-stage', '.wr-carousel', '.wr-thumbs', '.overflow-x-auto', '.bet-slip', '.bet-slip-mobile',
+  'canvas', '.plane-shell.is-flying .plane-cockpit', '.plane-shell.is-flying .plane-sys-strip', '.flappy-stage', '.wr-carousel', '.wr-thumbs', '.overflow-x-auto', '.bet-slip', '.bet-slip-mobile',
   '.market-card', '.market-pager', '.modal-backdrop', '.wr-lightbox', '.nav', '.topbar',
 ].join(', ')
 
