@@ -196,7 +196,7 @@ export function Home({
     { id: 'matches', label: 'Matches', teaser: `${team.overall.n} group games · ${formatRecord(team.overall.w, team.overall.l, team.overall.d)}` },
     { id: 'weekend-recaps', label: 'Recaps', teaser: 'All 10 Act 6 weekends · slide decks' },
     { id: 'maps', label: 'Maps & Duos', teaser: `${bestMap.map} leads maps at ${formatPct(bestMap.win_pct)} WR` },
-    { id: 'market', label: 'StackMarket', teaser: '2,000 starting · +100/day StackCash' },
+    { id: 'market', label: 'StackMarket', teaser: '2,000 starting · +1,000/day StackCash' },
     { id: 'player/coach-sully', label: 'Flappy Phoenix', teaser: "On Coach Sully's profile · fly the gap" },
     { id: 'player/ian', label: 'Neon Rocket', teaser: "On Ian's profile · cash out before Neon overloads" },
   ]

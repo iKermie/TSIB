@@ -136,7 +136,7 @@ const pay = (j, arcade, runToken, run) => call(bank, j, { action: 'arcade_payout
 const runs = {
   pool: { won: true, potted: 8, shots: 20, difficulty: 'normal' },
   solitaire: { score: 700, timeSec: 300, moves: 120 },
-  ump: { score: 1000, pitches: 12, correct: 10, avgSpeedMs: 800, mode: 'daily', dateKey: '2026-12-29' },
+  ump: { score: 1000, pitches: 12, correct: 10, avgSpeedMs: 800, mode: 'practice', dateKey: 'practice' },
   wanted: { level: 10, elapsedMs: 30000 },
 }
 // Seed each board with a leader so the first run isn't #1.

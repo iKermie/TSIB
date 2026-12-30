@@ -2,7 +2,14 @@
 // Additive, standalone Vercel serverless function. Does NOT touch StackMarket bank,
 // Flappy leaderboard, Fishing leaderboard, Wanted leaderboard, or any existing API file.
 // Storage: a NEW file "/ump_leaderboard.json" on the existing free Hobby drive "the-stack-flappy":
-//   { entries: [ { id, player, score, accuracy, avgSpeedMs, pitches, correct, mode, badge, dateKey, updatedAt } ], usedRuns: [ { id, at } ] }
+//   { entries: [ { id, player, score, accuracy, avgSpeedMs, pitches, correct, mode, badge, dateKey, updatedAt } ], usedRuns: [ { id, at } ],
+//     dailyAttempts: [ { day, key, nonce, at } ] }
+//
+// Daily lock (hotfix 2026-12-29): the daily inning is the same seeded set of pitches for everyone all
+// ET day, so only a player's FIRST daily start per America/New_York day counts. start_run with
+// mode 'daily' records the attempt (CAS write) and binds the day + identity into the signed token.
+// Later daily starts that day get a 'daily-practice' token: replays stay playable, but they pay no
+// SC, earn no PB/#1 bonus and never post to the leaderboard.
 //
 // Anti-spoof: start_run hands out a stateless HMAC-signed run token (server start time + nonce).
 // submit_score checks the token signature, single-use replay protection,
@@ -59,6 +66,48 @@ function cleanBadge(value, pitches, correct) {
 function cleanDateKey(value, mode) {
   if (mode === 'daily' && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value
   return mode === 'daily' ? new Date().toISOString().slice(0, 10) : 'practice'
+}
+
+// ---- daily lock ----
+const DAILY_MODES = new Set(['daily', 'daily-practice', 'practice'])
+const DAILY_PRACTICE_MSG = 'Daily already played, practice run, no SC'
+const DAILY_KEEP_DAYS = 3
+const ROSTER = { kermie: 'Kermie', mattio: 'Mattio', chin: 'Chin', ian: 'Ian', 'coach-sully': 'Coach Sully', ryan: 'Ryan', norm: 'Norm', kirsten: 'Kirsten', doof: 'Doof', izzi: 'Izzi' }
+
+function etDay(ms) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(ms))
+    const get = (t) => (parts.find((p) => p.type === t) || {}).value
+    return get('year') + '-' + get('month') + '-' + get('day')
+  } catch {
+    return new Date(ms - 5 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  }
+}
+
+// Identity keys for the daily lock: the signed-in bank player (plus their roster name, so the same
+// person can't also post signed-out under their own name) or, signed out, the leaderboard name.
+// A signed-out name that belongs to a roster player also locks that player's bank id.
+function dailyKeys(ownerId, name) {
+  const keys = []
+  if (ownerId) {
+    keys.push('p:' + ownerId)
+    if (ROSTER[ownerId]) keys.push('n:' + keyOf(ROSTER[ownerId]))
+  }
+  if (name) {
+    const nk = 'n:' + keyOf(name)
+    if (!keys.includes(nk)) keys.push(nk)
+    const id = Object.keys(ROSTER).find((k) => keyOf(ROSTER[k]) === keyOf(name))
+    if (id && !keys.includes('p:' + id)) keys.push('p:' + id)
+  }
+  return keys
+}
+
+function pruneDaily(list, today) {
+  const cutoff = new Date(Date.parse(today + 'T12:00:00Z') - DAILY_KEEP_DAYS * 86400000).toISOString().slice(0, 10)
+  return (Array.isArray(list) ? list : []).filter((r) => r && typeof r.day === 'string' && typeof r.key === 'string' && r.day >= cutoff).slice(-5000)
+}
+function dailyUsed(list, day, keys) {
+  return (Array.isArray(list) ? list : []).some((r) => r && r.day === day && keys.includes(r.key))
 }
 
 function validEntry(e) {
@@ -133,8 +182,8 @@ function runSig(key, payload) {
 // The token is not bound to a player name: the inning can start under the default name ("Norm")
 // and be posted under a different name pill on the finish screen. Old tokens that carry a
 // player field stay valid (the field is ignored on submit).
-function issueRunToken(owner) {
-  const payload = b64url(JSON.stringify({ startedAt: Date.now(), nonce: crypto.randomBytes(12).toString('hex'), ...(owner ? { owner } : {}) }))
+function issueRunToken(owner, extra) {
+  const payload = b64url(JSON.stringify({ startedAt: Date.now(), nonce: crypto.randomBytes(12).toString('hex'), ...(owner ? { owner } : {}), ...(extra || {}) }))
   return payload + '.' + runSig(signingKeys()[0], payload)
 }
 function readRunToken(token) {
@@ -147,6 +196,7 @@ function readRunToken(token) {
   try {
     const p = JSON.parse(fromB64url(parts[0]).toString('utf8'))
     if (!p || (p.player !== undefined && (typeof p.player !== 'string' || !cleanName(p.player))) || !Number.isFinite(p.startedAt) || typeof p.nonce !== 'string' || !p.nonce) return null
+    if (p.dm !== undefined && (!DAILY_MODES.has(p.dm) || (p.dm !== 'practice' && (typeof p.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(p.day))))) return null
     return p
   } catch {
     return null
@@ -274,11 +324,11 @@ async function driveWrite(drive, path, text, revision) {
 
 async function loadDoc(fresh) {
   const r = fresh ? await driveReadFresh(UMP_DRIVE, UMP_FILE) : await driveRead(UMP_DRIVE, UMP_FILE)
-  if (r.status === 404) return { entries: [], usedRuns: [], revision: r.revision }
+  if (r.status === 404) return { entries: [], usedRuns: [], dailyAttempts: [], revision: r.revision }
   let parsed
   try { parsed = JSON.parse(r.text) } catch { throw new StorageUnavailable('Ump file unreadable') }
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.entries)) throw new StorageUnavailable('Ump file invalid')
-  return { entries: parsed.entries, usedRuns: Array.isArray(parsed.usedRuns) ? parsed.usedRuns : [], revision: r.revision }
+  return { entries: parsed.entries, usedRuns: Array.isArray(parsed.usedRuns) ? parsed.usedRuns : [], dailyAttempts: Array.isArray(parsed.dailyAttempts) ? parsed.dailyAttempts : [], revision: r.revision }
 }
 
 async function updateDoc(mutate) {
@@ -424,16 +474,56 @@ module.exports = async function handler(req, res) {
         const entries = normalize(loaded.entries)
         const next = entries.filter((e) => keyOf(e.player) !== keyOf(target))
         if (next.length === entries.length) return { status: 404, body: { ok: false, error: 'Entry not found', entries } }
-        return { write: { entries: next, usedRuns: loaded.usedRuns }, status: 200, body: { ok: true, removed: target, entries: next } }
+        return { write: { entries: next, usedRuns: loaded.usedRuns, dailyAttempts: loaded.dailyAttempts }, status: 200, body: { ok: true, removed: target, entries: next } }
       })
       send(res, outcome.status, outcome.body)
+      return
+    }
+
+    if (action === 'daily_status') {
+      const owner = arcade.sessionOwner(req)
+      const who = cleanName(body.player)
+      const day = etDay(Date.now())
+      const keys = dailyKeys(owner, owner ? '' : who)
+      const loaded = await loadDoc(false)
+      const played = keys.length ? dailyUsed(loaded.dailyAttempts, day, keys) : false
+      send(res, 200, { ok: true, day, played, ...(played ? { message: DAILY_PRACTICE_MSG } : {}) })
       return
     }
 
     if (action === 'start_run') {
       // player is optional here; the name is validated on submit_score.
       const startPlayer = cleanName(body.player)
-      send(res, 200, { ok: true, ...(startPlayer ? { player: startPlayer } : {}), runToken: issueRunToken(arcade.sessionOwner(req)) })
+      const owner = arcade.sessionOwner(req)
+      if (body.mode !== 'daily') {
+        // Practice (random seed) runs, and older clients that don't say which mode they start.
+        const legacy = body.mode === undefined
+        send(res, 200, { ok: true, ...(startPlayer ? { player: startPlayer } : {}), runToken: issueRunToken(owner, legacy ? {} : { dm: 'practice' }), dailyPractice: false })
+        return
+      }
+      const day = etDay(Date.now())
+      const keys = dailyKeys(owner, owner ? '' : startPlayer)
+      if (!keys.length) {
+        send(res, 200, { ok: true, runToken: issueRunToken(owner, { dm: 'daily-practice', day }), mode: 'daily', dailyPractice: true, day, message: DAILY_PRACTICE_MSG })
+        return
+      }
+      const outcome = await updateDoc(async (loaded) => {
+        const attempts = pruneDaily(loaded.dailyAttempts, day)
+        if (dailyUsed(attempts, day, keys)) return { replay: true }
+        const now = Date.now()
+        const nonce = crypto.randomBytes(12).toString('hex')
+        const next = [...attempts, ...keys.map((key) => ({ day, key, nonce, at: now }))]
+        return { replay: false, write: { entries: loaded.entries, usedRuns: loaded.usedRuns, dailyAttempts: next } }
+      })
+      send(res, 200, {
+        ok: true,
+        ...(startPlayer ? { player: startPlayer } : {}),
+        runToken: issueRunToken(owner, { dm: outcome.replay ? 'daily-practice' : 'daily', day, dk: keys }),
+        mode: 'daily',
+        dailyPractice: outcome.replay,
+        day,
+        ...(outcome.replay ? { message: DAILY_PRACTICE_MSG } : {}),
+      })
       return
     }
 
@@ -487,9 +577,36 @@ module.exports = async function handler(req, res) {
       return
     }
 
-    const mode = cleanMode(body.mode)
+    let mode = cleanMode(body.mode)
     const badge = cleanBadge(body.badge, pitches, correct)
-    const dateKey = cleanDateKey(body.dateKey, mode)
+    let dateKey = cleanDateKey(body.dateKey, mode)
+    // Daily lock. The token decides, never the client body.
+    //  dm 'daily'          -> official daily run (attempt recorded at start)
+    //  dm 'daily-practice' -> daily replay: no SC, no post
+    //  dm 'practice'       -> random-seed practice: unchanged
+    //  no dm (legacy token from an older cached client): a daily submit is locked at submit time.
+    const lockOwner = ctx ? ctx.playerId : (typeof run.owner === 'string' ? run.owner : null)
+    let dailyPractice = false
+    let legacyDaily = false
+    if (run.dm === 'daily') {
+      mode = 'daily'
+      dateKey = run.day
+    } else if (run.dm === 'daily-practice') {
+      mode = 'daily'
+      dateKey = run.day
+      dailyPractice = true
+    } else if (run.dm === 'practice') {
+      mode = 'practice'
+      dateKey = 'practice'
+    } else if (mode === 'daily') {
+      legacyDaily = true
+      dateKey = etDay(run.startedAt)
+    }
+    const lockKeys = dailyKeys(lockOwner, lockOwner ? '' : player)
+    if (run.dm === 'daily' && Array.isArray(run.dk) && !run.dk.some((k) => lockKeys.includes(k))) {
+      // Signed-out post under a different name than the daily was started with.
+      dailyPractice = true
+    }
     const accuracy = Math.round((correct / pitches) * 1000) / 10
 
     const nonce = run.nonce
@@ -528,8 +645,19 @@ module.exports = async function handler(req, res) {
       const improved = !existing || better(candidate, existing)
       const next = improved ? normalize([...entries.filter((e) => keyOf(e.player) !== key), candidate]) : entries
       const sc = ctx ? arcade.receipt(ctx, ctx.game, candidate, entries, next) : null
+      let attempts = loaded.dailyAttempts
+      if (legacyDaily && !dailyPractice) {
+        const pruned = pruneDaily(attempts, dateKey)
+        if (dailyUsed(pruned, dateKey, lockKeys)) dailyPractice = true
+        else attempts = [...pruned, ...lockKeys.map((key) => ({ day: dateKey, key, nonce, at: now }))]
+      }
+      if (dailyPractice) {
+        const zero = ctx ? { p: ctx.playerId, b: 0, pb: false, top: false } : null
+        const nextUsed = [...used, { id: nonce, at: run.startedAt, ...(zero ? { sc: zero } : {}) }]
+        return { sc: zero, write: { entries: loaded.entries, usedRuns: nextUsed, dailyAttempts: attempts }, status: 200, body: { ok: true, improved: false, practice: true, dailyPractice: true, message: DAILY_PRACTICE_MSG, entry: existing || null, entries } }
+      }
       const nextUsed = [...used, { id: nonce, at: run.startedAt, ...(sc ? { sc } : {}) }]
-      return { sc, write: { entries: next, usedRuns: nextUsed }, status: 200, body: { ok: true, improved, entry: improved ? candidate : existing, entries: next } }
+      return { sc, write: { entries: next, usedRuns: nextUsed, dailyAttempts: attempts }, status: 200, body: { ok: true, improved, entry: improved ? candidate : existing, entries: next } }
     })
     if (ctx && outcome.sc) arcade.settle(ctx, run, outcome.sc)
     send(res, outcome.status, outcome.body)

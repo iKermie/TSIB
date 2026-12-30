@@ -168,6 +168,9 @@ export interface PayoutResult {
   balance?: number
   error?: string
   needsBank?: boolean
+  practice?: boolean
+  dailyPractice?: boolean
+  message?: string
 }
 
 async function postPayout(game: CashGame, runToken: string, run: Record<string, unknown>) {
@@ -285,7 +288,9 @@ export function ArcadePayout({ game, getToken, run, onPaid, fallback = null }: {
             <span>{money(result.base || 0)} run{result.pbBonus ? ' · ' + result.pbBonus + ' PB' : ''}{result.topBonus ? ' · ' + result.topBonus + ' #1' : ''}</span>
             <span>Balance <b data-testid="sc-new-balance">{money(result.balance || 0)} SC</b></span>
           </div>
-          <span className="asc-posted">{result.improved ? 'New best posted for ' : 'Posted for '}{result.player}</span>
+          {result.dailyPractice
+            ? <span className="asc-posted" data-testid="sc-daily-practice">Daily already played, practice run, no SC. Not posted to the leaderboard.</span>
+            : <span className="asc-posted">{result.improved ? 'New best posted for ' : 'Posted for '}{result.player}</span>}
         </>
       )}
       {phase === 'retry' && (

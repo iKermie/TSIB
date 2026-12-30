@@ -5821,3 +5821,15 @@ html.socials-scrolled .header-socials-strip { z-index: 1; }
 /* Calhoun card: keep the stat row on one line inside the narrow desktop card. */
 .sf-result.calhoun .flappy-result { gap: 10px; font-size: 22px; }
 @media (max-width: 620px) { .sf-result.calhoun .flappy-result span b { font-size: 18px; } }
+
+.ump-daily-practice {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 215, 60, 0.55);
+  background: rgba(255, 215, 60, 0.1);
+  color: #ffe28a;
+  font-weight: 700;
+  font-size: 13px;
+  line-height: 1.35;
+  border-radius: 8px;
+}

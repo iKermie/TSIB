@@ -868,9 +868,9 @@ async function saveStore(store) {
   wagerOrigins.set(store.state, text)
 }
 
-// ---- Daily StackCash: +100 per America/New_York calendar day, starting Dec 27, 2026 ----
+// ---- Daily StackCash: +1,000 per America/New_York calendar day (was +100 before Dec 30, 2026), starting Dec 27, 2026 ----
 // The marker and all credits are saved together with the existing conditional Drive write.
-const DAILY_CASH_AMOUNT = 100
+const DAILY_CASH_AMOUNT = 1000
 const DAILY_CASH_BASELINE = '2026-12-26'
 const DAILY_CASH_FORMAT = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York',
@@ -5120,6 +5120,7 @@ async function handleArcadePayout(req, res, body) {
       game,
       player,
       improved: Boolean(out.body.improved),
+      ...(out.body.dailyPractice ? { practice: true, dailyPractice: true, message: out.body.message || 'Daily already played, practice run, no SC' } : {}),
       entry: out.body.entry || null,
       entries: out.body.entries || [],
       duplicate: paid.duplicate,

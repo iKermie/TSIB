@@ -5418,6 +5418,40 @@ function cleanDateKey(value, mode) {
   if (mode === "daily" && typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
   return mode === "daily" ? (/* @__PURE__ */ new Date()).toISOString().slice(0, 10) : "practice";
 }
+var DAILY_MODES = /* @__PURE__ */ new Set(["daily", "daily-practice", "practice"]);
+var DAILY_PRACTICE_MSG = "Daily already played, practice run, no SC";
+var DAILY_KEEP_DAYS = 3;
+var ROSTER = { kermie: "Kermie", mattio: "Mattio", chin: "Chin", ian: "Ian", "coach-sully": "Coach Sully", ryan: "Ryan", norm: "Norm", kirsten: "Kirsten", doof: "Doof", izzi: "Izzi" };
+function etDay(ms) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(ms));
+    const get = (t) => (parts.find((p) => p.type === t) || {}).value;
+    return get("year") + "-" + get("month") + "-" + get("day");
+  } catch {
+    return new Date(ms - 5 * 60 * 60 * 1e3).toISOString().slice(0, 10);
+  }
+}
+function dailyKeys(ownerId, name) {
+  const keys = [];
+  if (ownerId) {
+    keys.push("p:" + ownerId);
+    if (ROSTER[ownerId]) keys.push("n:" + keyOf(ROSTER[ownerId]));
+  }
+  if (name) {
+    const nk = "n:" + keyOf(name);
+    if (!keys.includes(nk)) keys.push(nk);
+    const id = Object.keys(ROSTER).find((k) => keyOf(ROSTER[k]) === keyOf(name));
+    if (id && !keys.includes("p:" + id)) keys.push("p:" + id);
+  }
+  return keys;
+}
+function pruneDaily(list, today) {
+  const cutoff = new Date(Date.parse(today + "T12:00:00Z") - DAILY_KEEP_DAYS * 864e5).toISOString().slice(0, 10);
+  return (Array.isArray(list) ? list : []).filter((r) => r && typeof r.day === "string" && typeof r.key === "string" && r.day >= cutoff).slice(-5e3);
+}
+function dailyUsed(list, day, keys) {
+  return (Array.isArray(list) ? list : []).some((r) => r && r.day === day && keys.includes(r.key));
+}
 function validEntry(e) {
   return e && typeof e === "object" && typeof e.player === "string" && cleanName(e.player) === e.player && Number.isInteger(e.score) && e.score >= HARD_MIN_SCORE && e.score <= HARD_MAX_SCORE && Number.isInteger(e.pitches) && e.pitches >= MIN_PITCHES && e.pitches <= HARD_MAX_PITCHES && Number.isInteger(e.correct) && e.correct >= 0 && e.correct <= e.pitches && Number.isFinite(e.accuracy) && e.accuracy >= 0 && e.accuracy <= 100 && Number.isFinite(e.avgSpeedMs) && e.avgSpeedMs >= 50 && e.avgSpeedMs <= 5e3;
 }
@@ -5472,8 +5506,8 @@ function safeEqual(left, right) {
 function runSig(key, payload) {
   return b64url(crypto2.createHmac("sha256", "stack-ump-run-v1:" + key).update(payload).digest());
 }
-function issueRunToken(owner) {
-  const payload = b64url(JSON.stringify({ startedAt: Date.now(), nonce: crypto2.randomBytes(12).toString("hex"), ...owner ? { owner } : {} }));
+function issueRunToken(owner, extra) {
+  const payload = b64url(JSON.stringify({ startedAt: Date.now(), nonce: crypto2.randomBytes(12).toString("hex"), ...owner ? { owner } : {}, ...extra || {} }));
   return payload + "." + runSig(signingKeys()[0], payload);
 }
 function readRunToken(token) {
@@ -5486,6 +5520,7 @@ function readRunToken(token) {
   try {
     const p = JSON.parse(fromB64url(parts[0]).toString("utf8"));
     if (!p || p.player !== void 0 && (typeof p.player !== "string" || !cleanName(p.player)) || !Number.isFinite(p.startedAt) || typeof p.nonce !== "string" || !p.nonce) return null;
+    if (p.dm !== void 0 && (!DAILY_MODES.has(p.dm) || p.dm !== "practice" && (typeof p.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(p.day)))) return null;
     return p;
   } catch {
     return null;
@@ -5613,7 +5648,7 @@ async function driveWrite(drive, path, text, revision) {
 }
 async function loadDoc(fresh) {
   const r = fresh ? await driveReadFresh(UMP_DRIVE, UMP_FILE) : await driveRead(UMP_DRIVE, UMP_FILE);
-  if (r.status === 404) return { entries: [], usedRuns: [], revision: r.revision };
+  if (r.status === 404) return { entries: [], usedRuns: [], dailyAttempts: [], revision: r.revision };
   let parsed;
   try {
     parsed = JSON.parse(r.text);
@@ -5621,7 +5656,7 @@ async function loadDoc(fresh) {
     throw new StorageUnavailable("Ump file unreadable");
   }
   if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.entries)) throw new StorageUnavailable("Ump file invalid");
-  return { entries: parsed.entries, usedRuns: Array.isArray(parsed.usedRuns) ? parsed.usedRuns : [], revision: r.revision };
+  return { entries: parsed.entries, usedRuns: Array.isArray(parsed.usedRuns) ? parsed.usedRuns : [], dailyAttempts: Array.isArray(parsed.dailyAttempts) ? parsed.dailyAttempts : [], revision: r.revision };
 }
 async function updateDoc(mutate) {
   for (let attempt = 0; attempt < 6; attempt++) {
@@ -5777,14 +5812,52 @@ module.exports = async function handler(req, res) {
         const entries = normalize(loaded.entries);
         const next = entries.filter((e) => keyOf(e.player) !== keyOf(target));
         if (next.length === entries.length) return { status: 404, body: { ok: false, error: "Entry not found", entries } };
-        return { write: { entries: next, usedRuns: loaded.usedRuns }, status: 200, body: { ok: true, removed: target, entries: next } };
+        return { write: { entries: next, usedRuns: loaded.usedRuns, dailyAttempts: loaded.dailyAttempts }, status: 200, body: { ok: true, removed: target, entries: next } };
       });
       send(res, outcome2.status, outcome2.body);
       return;
     }
+    if (action === "daily_status") {
+      const owner = arcade.sessionOwner(req);
+      const who = cleanName(body.player);
+      const day = etDay(Date.now());
+      const keys = dailyKeys(owner, owner ? "" : who);
+      const loaded = await loadDoc(false);
+      const played = keys.length ? dailyUsed(loaded.dailyAttempts, day, keys) : false;
+      send(res, 200, { ok: true, day, played, ...played ? { message: DAILY_PRACTICE_MSG } : {} });
+      return;
+    }
     if (action === "start_run") {
       const startPlayer = cleanName(body.player);
-      send(res, 200, { ok: true, ...startPlayer ? { player: startPlayer } : {}, runToken: issueRunToken(arcade.sessionOwner(req)) });
+      const owner = arcade.sessionOwner(req);
+      if (body.mode !== "daily") {
+        const legacy = body.mode === void 0;
+        send(res, 200, { ok: true, ...startPlayer ? { player: startPlayer } : {}, runToken: issueRunToken(owner, legacy ? {} : { dm: "practice" }), dailyPractice: false });
+        return;
+      }
+      const day = etDay(Date.now());
+      const keys = dailyKeys(owner, owner ? "" : startPlayer);
+      if (!keys.length) {
+        send(res, 200, { ok: true, runToken: issueRunToken(owner, { dm: "daily-practice", day }), mode: "daily", dailyPractice: true, day, message: DAILY_PRACTICE_MSG });
+        return;
+      }
+      const outcome2 = await updateDoc(async (loaded) => {
+        const attempts = pruneDaily(loaded.dailyAttempts, day);
+        if (dailyUsed(attempts, day, keys)) return { replay: true };
+        const now = Date.now();
+        const nonce2 = crypto2.randomBytes(12).toString("hex");
+        const next = [...attempts, ...keys.map((key) => ({ day, key, nonce: nonce2, at: now }))];
+        return { replay: false, write: { entries: loaded.entries, usedRuns: loaded.usedRuns, dailyAttempts: next } };
+      });
+      send(res, 200, {
+        ok: true,
+        ...startPlayer ? { player: startPlayer } : {},
+        runToken: issueRunToken(owner, { dm: outcome2.replay ? "daily-practice" : "daily", day, dk: keys }),
+        mode: "daily",
+        dailyPractice: outcome2.replay,
+        day,
+        ...outcome2.replay ? { message: DAILY_PRACTICE_MSG } : {}
+      });
       return;
     }
     const player = cleanName(ctx ? ctx.player : body.player);
@@ -5834,9 +5907,30 @@ module.exports = async function handler(req, res) {
       send(res, 400, { ok: false, error: "Inning submitted too quickly" });
       return;
     }
-    const mode = cleanMode(body.mode);
+    let mode = cleanMode(body.mode);
     const badge = cleanBadge(body.badge, pitches, correct);
-    const dateKey = cleanDateKey(body.dateKey, mode);
+    let dateKey = cleanDateKey(body.dateKey, mode);
+    const lockOwner = ctx ? ctx.playerId : typeof run.owner === "string" ? run.owner : null;
+    let dailyPractice = false;
+    let legacyDaily = false;
+    if (run.dm === "daily") {
+      mode = "daily";
+      dateKey = run.day;
+    } else if (run.dm === "daily-practice") {
+      mode = "daily";
+      dateKey = run.day;
+      dailyPractice = true;
+    } else if (run.dm === "practice") {
+      mode = "practice";
+      dateKey = "practice";
+    } else if (mode === "daily") {
+      legacyDaily = true;
+      dateKey = etDay(run.startedAt);
+    }
+    const lockKeys = dailyKeys(lockOwner, lockOwner ? "" : player);
+    if (run.dm === "daily" && Array.isArray(run.dk) && !run.dk.some((k) => lockKeys.includes(k))) {
+      dailyPractice = true;
+    }
     const accuracy = Math.round(correct / pitches * 1e3) / 10;
     const nonce = run.nonce;
     if (!ctx && seenRuns.has(nonce)) {
@@ -5875,8 +5969,19 @@ module.exports = async function handler(req, res) {
       const improved = !existing || better(candidate, existing);
       const next = improved ? normalize([...entries.filter((e) => keyOf(e.player) !== key), candidate]) : entries;
       const sc = ctx ? arcade.receipt(ctx, ctx.game, candidate, entries, next) : null;
+      let attempts = loaded.dailyAttempts;
+      if (legacyDaily && !dailyPractice) {
+        const pruned = pruneDaily(attempts, dateKey);
+        if (dailyUsed(pruned, dateKey, lockKeys)) dailyPractice = true;
+        else attempts = [...pruned, ...lockKeys.map((key2) => ({ day: dateKey, key: key2, nonce, at: now }))];
+      }
+      if (dailyPractice) {
+        const zero = ctx ? { p: ctx.playerId, b: 0, pb: false, top: false } : null;
+        const nextUsed2 = [...used, { id: nonce, at: run.startedAt, ...zero ? { sc: zero } : {} }];
+        return { sc: zero, write: { entries: loaded.entries, usedRuns: nextUsed2, dailyAttempts: attempts }, status: 200, body: { ok: true, improved: false, practice: true, dailyPractice: true, message: DAILY_PRACTICE_MSG, entry: existing || null, entries } };
+      }
       const nextUsed = [...used, { id: nonce, at: run.startedAt, ...sc ? { sc } : {} }];
-      return { sc, write: { entries: next, usedRuns: nextUsed }, status: 200, body: { ok: true, improved, entry: improved ? candidate : existing, entries: next } };
+      return { sc, write: { entries: next, usedRuns: nextUsed, dailyAttempts: attempts }, status: 200, body: { ok: true, improved, entry: improved ? candidate : existing, entries: next } };
     });
     if (ctx && outcome.sc) arcade.settle(ctx, run, outcome.sc);
     send(res, outcome.status, outcome.body);

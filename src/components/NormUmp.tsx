@@ -577,17 +577,39 @@ async function fetchLeaderboard(): Promise<{ live: boolean; entries: BoardEntry[
   return { live: false, entries: [] }
 }
 
-async function startServerRun(player: string): Promise<string | null> {
+interface StartedRun { token: string | null; dailyPractice: boolean }
+
+const DAILY_PRACTICE_TEXT = 'Daily already played, practice run, no SC'
+
+async function startServerRun(player: string, mode: GameMode): Promise<StartedRun> {
   try {
     const res = await fetch('/api/ump-leaderboard', {
       method: 'POST',
       credentials: 'same-origin',
       headers: JSON_HEADERS,
-      body: JSON.stringify({ action: 'start_run', player }),
+      body: JSON.stringify({ action: 'start_run', player, mode }),
+    })
+    if (!res.ok) return { token: null, dailyPractice: false }
+    const data = (await res.json()) as { ok?: boolean; runToken?: unknown; dailyPractice?: unknown }
+    const token = data && data.ok === true && typeof data.runToken === 'string' ? data.runToken : null
+    return { token, dailyPractice: Boolean(token) && data.dailyPractice === true }
+  } catch {
+    return { token: null, dailyPractice: false }
+  }
+}
+
+async function fetchDailyStatus(player: string): Promise<boolean | null> {
+  try {
+    const res = await fetch('/api/ump-leaderboard', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ action: 'daily_status', player }),
     })
     if (!res.ok) return null
-    const data = (await res.json()) as { ok?: boolean; runToken?: unknown }
-    return data && data.ok === true && typeof data.runToken === 'string' ? data.runToken : null
+    const data = (await res.json()) as { ok?: boolean; played?: unknown }
+    return data && data.ok === true ? data.played === true : null
   } catch {
     return null
   }
@@ -631,6 +653,9 @@ export function NormUmp() {
   const [submitStatus, setSubmitStatus] = useState<string>('')
   const runTokenRef = useRef<string | null>(null)
   const runTokenJobRef = useRef<Promise<string | null> | null>(null)
+  // Daily lock: true once today's official daily has been started by this player.
+  const [dailyPlayed, setDailyPlayed] = useState(false)
+  const [runDailyPractice, setRunDailyPractice] = useState(false)
   const [inningId, setInningId] = useState(0)
 
   // Animation refs for 60fps loop
@@ -662,6 +687,15 @@ export function NormUmp() {
     load(FADE_FACE_SRC, fadeFaceRef)
     load(SKYE_FACE_SRC, skyeFaceRef)
   }, [])
+
+  // Ask the server whether today's daily is already used (before starting).
+  useEffect(() => {
+    let active = true
+    fetchDailyStatus(playerName).then((played) => {
+      if (active && played !== null) setDailyPlayed(played)
+    })
+    return () => { active = false }
+  }, [playerName, phase === 'idle' || phase === 'summary'])
 
   // Load live leaderboard on mount
   useEffect(() => {
@@ -717,15 +751,21 @@ export function NormUmp() {
     setSubmitStatus('')
     setCallRemainingMs(CALL_WINDOW_MS)
     runTokenRef.current = null
-    const job = startServerRun(playerName)
+    setRunDailyPractice(nextMode === 'daily' && dailyPlayed)
+    const started = startServerRun(playerName, nextMode)
+    const job = started.then((r) => r.token)
     runTokenJobRef.current = job
     setInningId((n) => n + 1)
-    job.then((tok) => {
-      if (runTokenJobRef.current === job) runTokenRef.current = tok
+    started.then((r) => {
+      if (runTokenJobRef.current === job && r.token) runTokenRef.current = r.token
+      if (nextMode === 'daily') {
+        setRunDailyPractice(r.dailyPractice)
+        if (r.token) setDailyPlayed(true)
+      }
     })
     animStartRef.current = performance.now()
     setPhase('windup')
-  }, [dateKey, playerName])
+  }, [dateKey, playerName, dailyPlayed])
 
   const startBossInning = useCallback(() => {
     const bossSeed = hashSeed('el-canon-' + (mode === 'daily' ? dateKey : String(Date.now())))
@@ -856,9 +896,12 @@ export function NormUmp() {
     setSubmitStatus('')
     try {
       let token = runTokenRef.current
+      if (!token && runTokenJobRef.current) token = await runTokenJobRef.current
       if (!token) {
-        token = await startServerRun(cleaned)
+        const started = await startServerRun(cleaned, mode)
+        token = started.token
         runTokenRef.current = token
+        if (mode === 'daily' && started.dailyPractice) setRunDailyPractice(true)
       }
       if (!token) {
         setSubmitStatus('Leaderboard offline — try again in a moment')
@@ -883,10 +926,10 @@ export function NormUmp() {
           dateKey: mode === 'daily' ? dateKey : 'practice',
         }),
       })
-      const data = (await res.json()) as { ok?: boolean; improved?: boolean; error?: string; entries?: unknown }
+      const data = (await res.json()) as { ok?: boolean; improved?: boolean; error?: string; entries?: unknown; dailyPractice?: boolean }
       if (res.ok && data.ok) {
         if (Array.isArray(data.entries)) setBoard(data.entries.filter(validBoardEntry))
-        setSubmitStatus(data.improved ? 'New personal best posted!' : 'Score logged (your higher PB stays #1)')
+        setSubmitStatus(data.dailyPractice ? DAILY_PRACTICE_TEXT + '. Not posted to the leaderboard.' : data.improved ? 'New personal best posted!' : 'Score logged (your higher PB stays #1)')
       } else {
         setSubmitStatus(data.error || 'Could not post score')
       }
@@ -1487,6 +1530,10 @@ export function NormUmp() {
 
       <ArcadeCashBar game="ump" />
 
+      {runDailyPractice && mode === 'daily' && phase !== 'idle' && phase !== 'summary' && phase !== 'replay' && (
+        <div className="ump-daily-practice" data-testid="ump-daily-practice-live" role="status">Daily already played, practice run, no SC</div>
+      )}
+
       {/* Mode bar + live count bug */}
       <div className="ump-topbar">
         <div className="ump-mode-btns">
@@ -1496,7 +1543,7 @@ export function NormUmp() {
             onClick={() => beginInning('daily')}
             data-testid="ump-start-daily"
           >
-            📅 Daily Inning ({dateKey})
+            📅 Daily Inning ({dateKey}){dailyPlayed ? ' · Practice' : ''}
           </button>
           <button
             type="button"
@@ -1543,7 +1590,10 @@ export function NormUmp() {
             {phase === 'idle' && (
               <div className="ump-overlay" data-testid="ump-idle-overlay">
                 <div className="ump-card">
-                  <span className="ann-badge">{mode === 'daily' ? `DAILY SEED · ${dateKey}` : 'PRACTICE MODE'}</span>
+                  <span className="ann-badge">{dailyPlayed ? 'DAILY PRACTICE' : mode === 'daily' ? `DAILY SEED · ${dateKey}` : 'PRACTICE MODE'}</span>
+                  {dailyPlayed && (
+                    <p className="ump-daily-practice" data-testid="ump-daily-practice-note" role="status">{DAILY_PRACTICE_TEXT}. Replays of today&apos;s daily are practice only until midnight ET.</p>
+                  )}
                   <h3>STEP BEHIND THE PLATE</h3>
                   <p>
                     Read the pitch break from mound to mitt, then call <strong>BALL (1)</strong> or <strong>STRIKE (2)</strong> before the 5.0s clock expires.
@@ -1557,7 +1607,7 @@ export function NormUmp() {
                   </div>
                   <div className="ump-card-actions">
                     <button type="button" className="ump-btn ump-btn-primary" onClick={() => beginInning('daily')} data-testid="ump-play-btn">
-                      Start Daily Inning
+                      {dailyPlayed ? 'Practice Daily Inning' : 'Start Daily Inning'}
                     </button>
                     <button type="button" className="ump-btn" onClick={() => beginInning('practice')}>
                       Practice Inning
@@ -1661,7 +1711,7 @@ export function NormUmp() {
               <div className="ump-summary-head">
                 <div>
                   <div className="kicker">
-                    {mode === 'daily' ? `Daily Inning · ${dateKey}` : 'Practice Inning'} {badge === 'crown' ? '· 👑 PERFECT BOTH' : badge === 'fire' ? '· 🔥 FACED EL CAÑÓN' : ''}
+                    {runDailyPractice ? `Daily Practice · ${dateKey}` : mode === 'daily' ? `Daily Inning · ${dateKey}` : 'Practice Inning'} {badge === 'crown' ? '· 👑 PERFECT BOTH' : badge === 'fire' ? '· 🔥 FACED EL CAÑÓN' : ''}
                   </div>
                   <h3>INNING SCORECARD</h3>
                 </div>
@@ -1719,6 +1769,9 @@ export function NormUmp() {
 
                 {/* Submit to Leaderboard + Pitch Log */}
                 <div className="ump-summary-side">
+                  {runDailyPractice && (
+                    <div className="ump-daily-practice" data-testid="ump-daily-practice-result" role="status">{DAILY_PRACTICE_TEXT}. This replay is not posted to the leaderboard.</div>
+                  )}
                   <ArcadePayout key={inningId} game="ump" getToken={() => runTokenJobRef.current ?? Promise.resolve(null)}
                     run={{ finished: true, score: totalScore, pitches: results.length, correct: correctCount, avgSpeedMs, mode, badge, dateKey: mode === 'daily' ? dateKey : 'practice' }}
                     onPaid={(paid) => { if (Array.isArray(paid.entries)) { setBoard(paid.entries.filter(validBoardEntry)); setBoardLive(true) } }}
@@ -1779,7 +1832,7 @@ export function NormUmp() {
                       Play Practice Inning
                     </button>
                     <button type="button" className="ump-btn" onClick={() => beginInning('daily')}>
-                      Replay Daily
+                      {dailyPlayed ? 'Practice Daily' : 'Replay Daily'}
                     </button>
                   </div>
                 </div>

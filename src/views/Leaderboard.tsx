@@ -81,7 +81,7 @@ export function Leaderboard({
     return [
       `🚨 ${board.name ?? 'THE STACK'} GAMBLING LEADERBOARD 🚨`,
       'FAKE MONEY · STACKCASH ONLY',
-      `${STARTING_CASH.toLocaleString()} starting · +100/day StackCash`,
+      `${STARTING_CASH.toLocaleString()} starting · +1,000/day StackCash`,
       ...lines,
     ].join('\n')
   }, [ranked, board.name])
@@ -208,7 +208,7 @@ export function Leaderboard({
           </form>
 
           <div className="leaderboard-actions">
-            <span className="muted">+100/day StackCash added automatically at midnight ET</span>
+            <span className="muted">+1,000/day StackCash added automatically at midnight ET</span>
             <button className="ghost" type="button" onClick={() => void copyBoard()}>{copied ? 'Copied' : 'Copy Leaderboard for iMessage'}</button>
             <button className="ghost" type="button" onClick={() => guard(onResetBank)}>Reset bank to 2,000 SC</button>
             <button className="ghost subtle" type="button" onClick={() => guard(onClear)}>Clear board</button>
