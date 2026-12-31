@@ -74,3 +74,100 @@
  .kp-record { grid-template-columns:1fr auto; align-items:center; }
  .kp-record small { grid-column:1 / -1; }
 }
+
+/* Fit the whole game, including shot controls, into one viewport. */
+.kp-viewport-probe {
+  position:fixed; top:0; left:0; width:0; height:100vh; height:100dvh;
+  padding-bottom:env(safe-area-inset-bottom, 0px); box-sizing:border-box;
+  visibility:hidden; pointer-events:none;
+}
+[data-testid="stackcade-game-pool"] { gap:8px; }
+.main:has([data-testid="stackcade-game-pool"]) { padding-top:10px; }
+[data-testid="stackcade-game-pool"] > .stkc-game-bar {
+  flex-wrap:nowrap; gap:6px; padding:4px 8px; border-radius:8px;
+}
+[data-testid="stackcade-game-pool"] .stkc-back-btn { padding:4px 9px; white-space:nowrap; }
+
+.kp-page { display:flex; flex-direction:column; gap:8px; }
+.kp-page > * { flex-shrink:0; min-width:0; }
+.kp-page > .kp-header { order:0; align-items:center; flex-wrap:nowrap; gap:8px; }
+.kp-page .kp-header h2 { margin:0; font-size:28px; }
+.kp-page .kp-header .kicker, .kp-page .kp-header .kp-sub { display:none; }
+.kp-page > .kp-score { order:1; }
+.kp-page > .kp-status { order:2; }
+.kp-page > .kp-wrap { order:3; }
+.kp-page > .kp-call { order:4; }
+.kp-page > .kp-panel { order:5; }
+.kp-page > .kp-help, .kp-page > .asc-bar, .kp-page > .arcade-board, .kp-page > .kp-bottom { order:10; }
+.kp-page > :not(.kp-header, .kp-score, .kp-status, .kp-wrap, .kp-call, .kp-panel) { order:10; }
+.kp-page > .asc-bar { margin:0; }
+
+.kp-page .kp-canvas { overscroll-behavior:none; touch-action:none; }
+.kp-page .kp-power input { touch-action:none; }
+
+.kp-player { padding:6px 10px; }
+.kp-tray { min-height:20px; margin-top:3px; }
+.kp-page .kp-status { min-height:30px; padding:4px 10px; font-size:13px; line-height:1.25; }
+.kp-page .kp-call { padding:6px 8px; gap:4px; }
+.kp-page .kp-call .kp-btn { min-height:30px; padding:3px; }
+
+@media (max-width:700px), (max-height:500px) and (pointer:coarse) {
+  .main:has([data-testid="stackcade-game-pool"]) { padding-top:5px; }
+  [data-testid="stackcade-game-pool"] { gap:4px; }
+  [data-testid="stackcade-game-pool"] > .stkc-game-bar { padding:2px 5px; }
+  [data-testid="stackcade-game-pool"] .stkc-back-btn { padding:3px 7px; font-size:12px; }
+  [data-testid="stackcade-game-pool"] .stkc-game-crumb { gap:4px; font-size:12px; white-space:nowrap; }
+  [data-testid="stackcade-game-pool"] .stkc-payout-pill { display:none; }
+
+  /* Give the game the space used by the secondary social links. */
+  .app-shell:has([data-testid="stackcade-game-pool"]) .header-socials-slot { display:none; }
+  .app-shell:has([data-testid="stackcade-game-pool"]) .header-socials-strip { display:none; }
+
+  .kp-page { gap:4px; }
+  .kp-page > .kp-header { order:9; align-items:center; flex-wrap:wrap; margin-top:6px; }
+  .kp-page .kp-header h2 { font-size:26px; }
+  .kp-page .kp-header .kp-sub { display:block; margin-top:4px; }
+  .kp-controls { width:100%; }
+
+  .kp-score { gap:4px; }
+  .kp-player { display:flex; align-items:center; padding:3px 6px; min-height:26px; gap:4px; }
+  .kp-player-head { width:100%; flex-wrap:nowrap; gap:3px; }
+  .kp-player-head b { font-size:14px; line-height:1.1; }
+  .kp-player-head span { font-size:12px; line-height:1.1; white-space:nowrap; }
+  .kp-tray { display:none; }
+
+  .kp-page .kp-status { min-height:23px; padding:3px 7px; font-size:12px; line-height:1.25; flex-wrap:nowrap; gap:6px; }
+  .kp-page .kp-status .kp-btn { min-height:28px; padding:3px 8px; flex-shrink:0; }
+
+  .kp-page .kp-panel { display:grid; grid-template-columns:minmax(0,1fr); gap:5px; padding:5px; }
+  .kp-page .kp-aim { display:flex; flex-wrap:nowrap; gap:4px; }
+  .kp-page .kp-aim > span { display:none; }
+  .kp-page .kp-aim .kp-btn {
+    flex:1 1 0; min-width:0; min-height:36px; padding:2px 3px; font-size:14px; letter-spacing:0;
+  }
+  .kp-page .kp-aim .kp-place { flex:2.3 1 0; font-size:13px; line-height:1.05; letter-spacing:0; }
+  .kp-page .kp-power { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:8px; width:100%; }
+  .kp-page .kp-power label { font-size:13px; }
+  .kp-page .kp-power input { min-width:0; height:36px; margin:0; }
+  .kp-page .kp-shoot { grid-column:auto; width:auto; min-width:92px; min-height:38px; padding:4px 10px; font-size:16px; }
+
+  .kp-page .kp-call { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:5px; padding:4px; }
+  .kp-page .kp-call > b { font-size:12px; line-height:1; max-width:62px; }
+  .kp-page .kp-call > div { grid-template-columns:repeat(6,minmax(0,1fr)); gap:3px; }
+  .kp-page .kp-call .kp-btn { min-height:34px; font-size:15px; padding:0; overflow:hidden; }
+  .kp-page .kp-call .kp-pocket-name { display:none; }
+}
+
+@media (max-width:700px) and (min-height:740px) {
+  .kp-player { display:block; }
+  .kp-tray { display:flex; min-height:17px; height:17px; margin-top:2px; gap:3px; flex-wrap:nowrap; }
+  .kp-mini { width:17px; height:17px; }
+  .kp-mini i { width:12px; height:12px; font-size:9px; }
+  .kp-open { font-size:11px; line-height:17px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+}
+
+/* Stackcade's stylesheet may load after the pool stylesheet. */
+.stkc-game-page[data-testid="stackcade-game-pool"] { gap:8px; }
+@media (max-width:700px), (max-height:500px) and (pointer:coarse) {
+ .stkc-game-page[data-testid="stackcade-game-pool"] { gap:4px; }
+}

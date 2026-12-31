@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   COLORS, HEAD, MARGIN, POCKETS, R, TH, TW, advance, canPlace, chooseComputerShot,
@@ -84,6 +84,7 @@ export function KirstenPool() {
 
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
+  const viewportRef = useRef<HTMLDivElement>(null)
   const dirtyRef = useRef(true)
   const verticalRef = useRef(false)
   const [vertical, setVertical] = useState(false)
@@ -404,10 +405,13 @@ export function KirstenPool() {
     }
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const wrap = wrapRef.current
     const canvas = canvasRef.current
-    if (!wrap || !canvas) return
+    const root = wrap?.parentElement
+    const probe = viewportRef.current
+    if (!wrap || !canvas || !root || !probe) return
+    let frame = 0
     const resize = () => {
       const width = wrap.clientWidth
       if (!width) return
@@ -416,19 +420,70 @@ export function KirstenPool() {
       setVertical(vert)
       const fw = vert ? TH + 2 * MARGIN : TW + 2 * MARGIN
       const fh = vert ? TW + 2 * MARGIN : TH + 2 * MARGIN
-      const cssWidth = vert ? Math.min(width, 420) : width
+      let cssWidth = vert ? Math.min(width, 420) : width
+      const panel = root.querySelector<HTMLElement>(':scope > .kp-panel')
+      if (panel) {
+        const panelRect = panel.getBoundingClientRect()
+        const rects = Array.from(root.children)
+          .filter((child) => child !== probe)
+          .map((child) => child.getBoundingClientRect())
+          .filter((rect) => rect.height > 0 && rect.bottom <= panelRect.bottom + 1)
+        const top = rects.length ? Math.min(...rects.map((rect) => rect.top)) : panelRect.top
+        // Use the page's starting position so scrolling never changes the table size unnecessarily.
+        const documentTop = top + window.scrollY
+        const viewportHeight = probe.getBoundingClientRect().height || window.innerHeight
+        const safeBottom = parseFloat(getComputedStyle(probe).paddingBottom) || 0
+        const overhead = panelRect.bottom - top - wrap.getBoundingClientRect().height
+        const availableHeight = Math.max(100, viewportHeight - documentTop - overhead - 8 - safeBottom)
+        cssWidth = Math.min(cssWidth, availableHeight * fw / fh)
+      }
+      cssWidth = Math.floor(cssWidth * 100) / 100
       const cssHeight = cssWidth * fh / fw
       const dpr = Math.min(window.devicePixelRatio || 1, 3)
       canvas.style.width = cssWidth + 'px'
       canvas.style.height = cssHeight + 'px'
-      canvas.width = Math.round(cssWidth * dpr)
-      canvas.height = Math.round(cssHeight * dpr)
+      const pixelWidth = Math.round(cssWidth * dpr)
+      const pixelHeight = Math.round(cssHeight * dpr)
+      if (canvas.width !== pixelWidth) canvas.width = pixelWidth
+      if (canvas.height !== pixelHeight) canvas.height = pixelHeight
       draw()
     }
+    const schedule = () => {
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        resize()
+      })
+    }
     resize()
-    const observer = new ResizeObserver(resize)
+    const observer = new ResizeObserver(schedule)
     observer.observe(wrap)
-    return () => observer.disconnect()
+    observer.observe(root)
+    observer.observe(probe)
+    const topbar = document.querySelector('.topbar')
+    const shell = document.querySelector('.app-shell')
+    if (topbar) observer.observe(topbar)
+    if (shell) observer.observe(shell)
+    const mutations = new MutationObserver(schedule)
+    mutations.observe(root, { childList: true, subtree: true, characterData: true })
+    const preventScroll = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault()
+    }
+    canvas.addEventListener('touchmove', preventScroll, { passive: false })
+    window.addEventListener('resize', schedule)
+    window.addEventListener('orientationchange', schedule)
+    window.addEventListener('pageshow', schedule)
+    window.visualViewport?.addEventListener('resize', schedule)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      mutations.disconnect()
+      canvas.removeEventListener('touchmove', preventScroll)
+      window.removeEventListener('resize', schedule)
+      window.removeEventListener('orientationchange', schedule)
+      window.removeEventListener('pageshow', schedule)
+      window.visualViewport?.removeEventListener('resize', schedule)
+    }
   }, [draw])
 
   useEffect(() => {
@@ -702,6 +757,7 @@ export function KirstenPool() {
       data-shots={g.shots[0] + g.shots[1]} data-winner={g.winner === null ? '' : g.winner}
       data-ball-in-hand={g.ballInHand ? 'true' : 'false'}
       data-potted={g.balls.filter((b) => b.pocketed).map((b) => b.id).join(',')}>
+      <div className="kp-viewport-probe" ref={viewportRef} aria-hidden="true" />
       <div className="kp-header">
         <div>
           <div className="kicker">Kirsten&apos;s Profile Arcade · Pool Hall</div>
@@ -782,9 +838,10 @@ export function KirstenPool() {
           <div>
             {POCKETS.map((_, i) => (
               <button type="button" key={i} className={'kp-btn' + (g.called === i ? ' active' : '')}
+                          aria-label={String.fromCharCode(65 + i) + ' · ' + pocketName(i, vertical)}
                 disabled={!humanTurn} aria-pressed={g.called === i}
                 onClick={() => { g.called = i; saveGame(g); sync() }}>
-                {String.fromCharCode(65 + i)} · {pocketName(i, vertical)}
+                {String.fromCharCode(65 + i)}<span className="kp-pocket-name"> · {pocketName(i, vertical)}</span>
               </button>
             ))}
           </div>
@@ -802,7 +859,7 @@ export function KirstenPool() {
             <button type="button" className={'kp-btn kp-place' + (placing ? ' active' : '')}
               disabled={!humanTurn} aria-pressed={placing}
               onClick={() => setPlacement(!placing)} data-testid="pool-place">
-              {placing ? 'Cancel placement' : 'Move cue ball'}
+              {placing ? 'Cancel move' : 'Move cue ball'}
             </button>
           )}
         </div>
